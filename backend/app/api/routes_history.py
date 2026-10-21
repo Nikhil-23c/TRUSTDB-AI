@@ -38,7 +38,7 @@ def record_audit_log(
         "execution_time_ms": execution_time_ms,
         "provider": provider,
         "error": error,
-        "verification_status": verification_status or ("VERIFIED" if status == "SUCCESS" else "N/A"),
+        "verification_status": verification_status or ("UNVERIFIED" if status == "SUCCESS" else "N/A"),
         "reliability_score": reliability_score,
         "verification_reason": verification_reason,
         "verification_latency_ms": verification_latency_ms

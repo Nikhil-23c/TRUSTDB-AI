@@ -4,6 +4,7 @@ Transforms structured SQL result rows and metadata into crisp, human-readable,
 fully grounded conversational answers strictly derived from database evidence.
 """
 
+import re
 from typing import List, Dict, Any, Optional
 
 class ResultSummarizer:
@@ -31,13 +32,93 @@ class ResultSummarizer:
             clean_col = col_name.replace("_", " ").title()
             return f"The {clean_col} is **{val}**."
 
+        # Case 1b: Single row all-metric aggregate summary (e.g. average salary + total count, total revenue + total orders)
+        if row_count == 1 and all(isinstance(rows[0].get(c), (int, float)) for c in columns):
+            metric_strs = [f"{c.replace('_', ' ').title()}: **{rows[0][c]}**" for c in columns]
+            return f"Database metrics: {', '.join(metric_strs)}."
+
         # Case 2: Specific Single Row with Name & Metric (e.g., "Who has highest attendance?" or "Student details")
         if row_count == 1:
             row = rows[0]
-            # Check for section tutor
-            if "tutor_name" in row and "section" in row:
+            # Check for doctor specialization / department
+            if "name" in row and "specialization" in row and "dept_name" in row:
+                fee_str = f" with a consultation fee of ${row['consultation_fee']}" if "consultation_fee" in row else ""
+                return f"**{row['name']}** is in the **{row['dept_name']}** department ({row['specialization']}){fee_str}."
+
+            # Check for section queries (OS, Java, AIA, RDBMS, ADT, Tutor, Strength, Pass %, Attendance)
+            if "section" in row:
+                sec_val = row.get("section", "")
                 strength_str = f" with a student strength of {row['student_strength']}" if "student_strength" in row else ""
-                return f"Section {row['section']} is assigned to **{row['tutor_name']}**{strength_str}."
+
+                # Aggregate: pass percentage highest/lowest across sections
+                if any(k in q_low for k in ["pass", "pass %", "pass percentage", "passing"]) and "avg_pass_pct" in row:
+                    val = int(row['avg_pass_pct']) if isinstance(row['avg_pass_pct'], (int, float)) and float(row['avg_pass_pct']).is_integer() else row['avg_pass_pct']
+                    if any(k in q_low for k in ["highest", "top", "best", "max", "maximum", "most", "which"]):
+                        return f"Section {sec_val} has the highest pass percentage at {val}%."
+                    elif any(k in q_low for k in ["lowest", "bottom", "least", "min", "worst"]):
+                        return f"Section {sec_val} has the lowest pass percentage at {val}%."
+                    else:
+                        return f"The average pass percentage for Section {sec_val} is {val}%."
+
+                # Aggregate: attendance highest/lowest across sections
+                if any(k in q_low for k in ["attendance", "attendence"]) and "avg_attendance_pct" in row:
+                    val = int(row['avg_attendance_pct']) if isinstance(row['avg_attendance_pct'], (int, float)) and float(row['avg_attendance_pct']).is_integer() else row['avg_attendance_pct']
+                    if any(k in q_low for k in ["highest", "top", "best", "max", "maximum", "most", "which"]):
+                        return f"Section {sec_val} has the highest attendance at {val}%."
+                    elif any(k in q_low for k in ["lowest", "bottom", "least", "min", "worst"]):
+                        return f"Section {sec_val} has the lowest attendance at {val}%."
+                    else:
+                        return f"The average attendance for Section {sec_val} is {val}%."
+
+                # Aggregate: student strength highest across sections
+                if any(k in q_low for k in ["highest", "most", "largest", "max"]) and any(k in q_low for k in ["strength", "students", "size"]) and "student_strength" in row:
+                    return f"Section {sec_val} has the highest student strength with {row['student_strength']} students."
+
+                # 1. OS Faculty (e.g. "Who is the os faculty of section A?", "Who teaches OS for section C?")
+                if re.search(r'\b(?:os|operating\s+system)\b', q_low) and "os_faculty" in row:
+                    return f"The OS Faculty for Section {sec_val} is {row['os_faculty']}."
+
+                # 2. JAVA Faculty (e.g. "Who is the java faculty of section B?")
+                if re.search(r'\b(?:java)\b', q_low) and "java_faculty" in row:
+                    return f"The JAVA Faculty for Section {sec_val} is {row['java_faculty']}."
+
+                # 3. AIA Faculty (e.g. "Who is the AIA faculty of section A?")
+                if re.search(r'\b(?:aia)\b', q_low) and "aia_faculty" in row:
+                    return f"The AIA Faculty for Section {sec_val} is {row['aia_faculty']}."
+
+                # 4. RDBMS Faculty (e.g. "Who is the rdbms faculty of section A?")
+                if re.search(r'\b(?:rdbms|dbms|database)\b', q_low) and "rdbms_faculty" in row:
+                    return f"The RDBMS Faculty for Section {sec_val} is {row['rdbms_faculty']}."
+
+                # 5. ADT Faculty (e.g. "Who is the adt faculty of section A?")
+                if re.search(r'\b(?:adt|advanced\s+data\s+structures?)\b', q_low) and "adt_faculty" in row:
+                    return f"The ADT Faculty for Section {sec_val} is {row['adt_faculty']}."
+
+                # 6. Tutor / Class Advisor (e.g. "Who is the tutor of section A?")
+                if any(k in q_low for k in ["tutor", "incharge", "in-charge", "advisor", "class teacher", "class advisor"]) and "tutor_name" in row:
+                    return f"Section {sec_val} is assigned to tutor {row['tutor_name']}{strength_str}."
+
+                # 7. Student strength specific (e.g. "What is the student strength of section A?")
+                if any(k in q_low for k in ["strength", "how many students", "number of students", "student count", "students count"]) and "student_strength" in row:
+                    return f"Section {sec_val} has a student strength of {row['student_strength']} students."
+
+                # 8. Pass percentage specific
+                if any(k in q_low for k in ["pass", "pass %", "pass percentage", "passing"]) and "avg_pass_pct" in row:
+                    val = int(row['avg_pass_pct']) if isinstance(row['avg_pass_pct'], (int, float)) and float(row['avg_pass_pct']).is_integer() else row['avg_pass_pct']
+                    return f"The average pass percentage for Section {sec_val} is {val}%."
+
+                # 9. Attendance specific
+                if any(k in q_low for k in ["attendance", "attendence"]) and "avg_attendance_pct" in row:
+                    val = int(row['avg_attendance_pct']) if isinstance(row['avg_attendance_pct'], (int, float)) and float(row['avg_attendance_pct']).is_integer() else row['avg_attendance_pct']
+                    return f"The average attendance for Section {sec_val} is {val}%."
+
+                # 10. Department specific
+                if ("department" in q_low or "dept" in q_low) and "dept_name" in row:
+                    return f"Section {sec_val} belongs to the {row['dept_name']} department."
+
+                # 11. General single section fallback
+                if "tutor_name" in row:
+                    return f"Section {sec_val} is assigned to tutor {row['tutor_name']}{strength_str}."
 
             # Check for department count
             if "dept_name" in row and ("student_count" in row or "total_students" in row):
@@ -81,7 +162,7 @@ class ResultSummarizer:
 
         # Case 4: Tutor & Section listings
         if ("tutor" in q_low or "section" in q_low) and "tutor_name" in columns:
-            if row_count <= 4:
+            if row_count <= 10:
                 items = [f"• Section **{r.get('section', '')}**: **{r.get('tutor_name', '')}**" for r in rows if r.get('tutor_name')]
                 return f"Found **{row_count}** tutor records matching your query:\n\n" + "\n".join(items)
             else:

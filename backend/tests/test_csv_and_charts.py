@@ -46,6 +46,14 @@ Desk Lamp,Furniture,35.00,150
     finally:
         if os.path.exists(temp_path):
             os.remove(temp_path)
+        if 'db_id' in locals() and db_id in db_manager.databases:
+            created_file = db_manager.databases[db_id].get("file_path")
+            db_manager.unregister_database(db_id)
+            if created_file and os.path.exists(created_file):
+                try:
+                    os.remove(created_file)
+                except Exception:
+                    pass
 
 def test_chart_detection_edge_cases():
     # Non-chartable data (only 1 column or empty)

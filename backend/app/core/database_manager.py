@@ -24,10 +24,27 @@ class DatabaseManager:
         ecommerce_path = SAMPLE_DATA_DIR / "ecommerce_store.db"
         healthcare_path = SAMPLE_DATA_DIR / "healthcare.db"
 
+        # Ensure college_records has current 10-column sections table
+        if college_path.exists():
+            try:
+                conn = sqlite3.connect(college_path)
+                cur = conn.cursor()
+                cur.execute("PRAGMA table_info(sections)")
+                cols = [r[1] for r in cur.fetchall()]
+                conn.close()
+                if "os_faculty" not in cols or "java_faculty" not in cols or "avg_pass_pct" not in cols:
+                    from app.sample_data.init_databases import init_college_db
+                    init_college_db()
+            except Exception:
+                pass
+        else:
+            from app.sample_data.init_databases import init_college_db
+            init_college_db()
+
         self.databases["college_records"] = {
             "id": "college_records",
             "name": "College & Student Records",
-            "description": "Student CGPA, departments, courses, attendance, and faculty records.",
+            "description": "Student CGPA, departments, courses, attendance, sections, and faculty records.",
             "type": "sqlite",
             "uri": f"sqlite:///{college_path}",
             "file_path": str(college_path),
@@ -54,12 +71,39 @@ class DatabaseManager:
             "icon": "Activity"
         }
 
-        # Auto-discover uploaded/custom databases
+        hospital_path = SAMPLE_DATA_DIR / "hospital_records.db"
+        banking_path = SAMPLE_DATA_DIR / "banking_finance.db"
+
+        self.databases["hospital_records"] = {
+            "id": "hospital_records",
+            "name": "Hospital & Patient Records",
+            "description": "Patients, medical doctors, diagnoses, clinical treatments, and billing records.",
+            "type": "sqlite",
+            "uri": f"sqlite:///{hospital_path}",
+            "file_path": str(hospital_path),
+            "icon": "HeartPulse"
+        }
+
+        self.databases["banking_finance"] = {
+            "id": "banking_finance",
+            "name": "Banking & Finance Analytics",
+            "description": "Branch assets, accounts, financial transactions, and loan portfolios.",
+            "type": "sqlite",
+            "uri": f"sqlite:///{banking_path}",
+            "file_path": str(banking_path),
+            "icon": "Landmark"
+        }
+
+        # Auto-discover uploaded/custom databases (deduplicating by clean name)
         if UPLOAD_DIR.exists():
+            seen_clean_names = set()
             for db_file in sorted(UPLOAD_DIR.glob("*.db"), key=os.path.getmtime, reverse=True):
                 db_id = db_file.stem
                 if db_id not in self.databases:
                     clean_name = re.sub(r"^csv_\d+_", "", db_id).replace("_", " ").title()
+                    if clean_name.lower().startswith("test") or clean_name in seen_clean_names:
+                        continue
+                    seen_clean_names.add(clean_name)
                     self.databases[db_id] = {
                         "id": db_id,
                         "name": f"CSV: {clean_name}",
@@ -69,6 +113,11 @@ class DatabaseManager:
                         "file_path": str(db_file),
                         "icon": "FileSpreadsheet"
                     }
+
+    def unregister_database(self, db_id: str):
+        """Remove a registered database (e.g. for test cleanup)."""
+        if db_id in self.databases:
+            del self.databases[db_id]
 
     def list_databases(self) -> List[Dict[str, Any]]:
         """List all available registered databases."""
@@ -192,6 +241,11 @@ class DatabaseManager:
             conn.commit()
             conn.close()
 
+        # Remove any prior registered database with the same clean table name to avoid duplicates
+        for existing_id in list(self.databases.keys()):
+            if existing_id.startswith("csv_") and existing_id.endswith(f"_{clean_table_name.lower()}"):
+                del self.databases[existing_id]
+
         self.register_custom_sqlite(
             db_id=db_id,
             name=f"CSV: {table_name}",
@@ -213,58 +267,61 @@ class DatabaseManager:
         Extracts detailed schema metadata: tables, columns, types, keys, and row previews.
         """
         engine = self.get_engine(db_id)
-        inspector = inspect(engine)
-        
-        table_names = inspector.get_table_names()
-        schema_data = {
-            "database_id": db_id,
-            "database_name": self.databases[db_id]["name"],
-            "tables": []
-        }
+        try:
+            inspector = inspect(engine)
+            
+            table_names = inspector.get_table_names()
+            schema_data = {
+                "database_id": db_id,
+                "database_name": self.databases[db_id]["name"],
+                "tables": []
+            }
 
-        with engine.connect() as conn:
-            for table_name in table_names:
-                columns = inspector.get_columns(table_name)
-                pk_constraint = inspector.get_pk_constraint(table_name)
-                primary_keys = pk_constraint.get("constrained_columns", []) if pk_constraint else []
-                foreign_keys = inspector.get_foreign_keys(table_name)
+            with engine.connect() as conn:
+                for table_name in table_names:
+                    columns = inspector.get_columns(table_name)
+                    pk_constraint = inspector.get_pk_constraint(table_name)
+                    primary_keys = pk_constraint.get("constrained_columns", []) if pk_constraint else []
+                    foreign_keys = inspector.get_foreign_keys(table_name)
 
-                # Get row count
-                try:
-                    count_res = conn.execute(text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar()
-                except Exception:
-                    count_res = 0
+                    # Get row count
+                    try:
+                        count_res = conn.execute(text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar()
+                    except Exception:
+                        count_res = 0
 
-                # Get sample 3 rows
-                try:
-                    sample_res = conn.execute(text(f'SELECT * FROM "{table_name}" LIMIT 3'))
-                    sample_cols = list(sample_res.keys())
-                    sample_rows = [dict(zip(sample_cols, row)) for row in sample_res.fetchall()]
-                except Exception:
-                    sample_rows = []
+                    # Get sample 3 rows
+                    try:
+                        sample_res = conn.execute(text(f'SELECT * FROM "{table_name}" LIMIT 3'))
+                        sample_cols = list(sample_res.keys())
+                        sample_rows = [dict(zip(sample_cols, row)) for row in sample_res.fetchall()]
+                    except Exception:
+                        sample_rows = []
 
-                fk_map = {}
-                for fk in foreign_keys:
-                    for constrained_col, referred_col in zip(fk.get("constrained_columns", []), fk.get("referred_columns", [])):
-                        fk_map[constrained_col] = f"{fk.get('referred_table')}.{referred_col}"
+                    fk_map = {}
+                    for fk in foreign_keys:
+                        for constrained_col, referred_col in zip(fk.get("constrained_columns", []), fk.get("referred_columns", [])):
+                            fk_map[constrained_col] = f"{fk.get('referred_table')}.{referred_col}"
 
-                table_info = {
-                    "name": table_name,
-                    "row_count": count_res,
-                    "columns": [
-                        {
-                            "name": col["name"],
-                            "type": str(col["type"]),
-                            "is_primary_key": col["name"] in primary_keys,
-                            "foreign_key": fk_map.get(col["name"])
-                        }
-                        for col in columns
-                    ],
-                    "sample_rows": sample_rows
-                }
-                schema_data["tables"].append(table_info)
+                    table_info = {
+                        "name": table_name,
+                        "row_count": count_res,
+                        "columns": [
+                            {
+                                "name": col["name"],
+                                "type": str(col["type"]),
+                                "is_primary_key": col["name"] in primary_keys,
+                                "foreign_key": fk_map.get(col["name"])
+                            }
+                            for col in columns
+                        ],
+                        "sample_rows": sample_rows
+                    }
+                    schema_data["tables"].append(table_info)
 
-        return schema_data
+            return schema_data
+        finally:
+            engine.dispose()
 
     def get_schema_prompt_text(self, db_id: str) -> str:
         """
@@ -299,13 +356,16 @@ class DatabaseManager:
         start_time = time.perf_counter()
         engine = self.get_engine(db_id)
 
-        with engine.connect() as conn:
-            result = conn.execute(text(sql_query))
-            columns = list(result.keys())
-            rows_raw = result.fetchall()
-            
-            # Convert rows to serializable dicts
-            rows = [dict(zip(columns, row)) for row in rows_raw]
+        try:
+            with engine.connect() as conn:
+                result = conn.execute(text(sql_query))
+                columns = list(result.keys())
+                rows_raw = result.fetchall()
+                
+                # Convert rows to serializable dicts
+                rows = [dict(zip(columns, row)) for row in rows_raw]
+        finally:
+            engine.dispose()
             
         execution_time_ms = round((time.perf_counter() - start_time) * 1000, 2)
 

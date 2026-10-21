@@ -8,7 +8,7 @@ async def test_live_query_flow():
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         test_cases = [
             ("Who has the highest attendance?", "Arun", 1, 90),
-            ("list the tutor of section A", "Mrs. Raashma", 1, 90),
+            ("list the tutor of section A", "Mrs RAASHMA", 1, 90),
             ("Show students with attendance above 100%.", "No matching records", 0, 95),
             ("How many students are in the AI department?", "5", 1, 90)
         ]
