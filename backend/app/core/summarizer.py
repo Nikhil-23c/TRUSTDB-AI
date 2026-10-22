@@ -7,6 +7,22 @@ fully grounded conversational answers strictly derived from database evidence.
 import re
 from typing import List, Dict, Any, Optional
 
+def is_monetary_column(col_name: str) -> bool:
+    if not col_name:
+        return False
+    c = col_name.lower()
+    monetary_keywords = ["price", "amount", "salary", "budget", "balance", "fee", "cost", "revenue", "bill", "loan", "spent", "volume"]
+    non_monetary_keywords = ["count", "id", "pct", "percentage", "rate", "year", "month", "day", "date"]
+    return any(k in c for k in monetary_keywords) and not any(k in c for k in non_monetary_keywords)
+
+def format_metric_value(col_name: str, val: Any) -> str:
+    if val is None:
+        return ""
+    if is_monetary_column(col_name) and isinstance(val, (int, float)):
+        val_clean = int(val) if float(val).is_integer() else val
+        return f"₹{val_clean}"
+    return str(val)
+
 class ResultSummarizer:
     @staticmethod
     def generate_summary(
@@ -30,11 +46,12 @@ class ResultSummarizer:
             col_name = columns[0]
             val = rows[0][col_name]
             clean_col = col_name.replace("_", " ").title()
-            return f"The {clean_col} is **{val}**."
+            val_display = format_metric_value(col_name, val)
+            return f"The {clean_col} is **{val_display}**."
 
         # Case 1b: Single row all-metric aggregate summary (e.g. average salary + total count, total revenue + total orders)
         if row_count == 1 and all(isinstance(rows[0].get(c), (int, float)) for c in columns):
-            metric_strs = [f"{c.replace('_', ' ').title()}: **{rows[0][c]}**" for c in columns]
+            metric_strs = [f"{c.replace('_', ' ').title()}: **{format_metric_value(c, rows[0][c])}**" for c in columns]
             return f"Database metrics: {', '.join(metric_strs)}."
 
         # Case 2: Specific Single Row with Name & Metric (e.g., "Who has highest attendance?" or "Student details")
@@ -42,7 +59,7 @@ class ResultSummarizer:
             row = rows[0]
             # Check for doctor specialization / department
             if "name" in row and "specialization" in row and "dept_name" in row:
-                fee_str = f" with a consultation fee of ${row['consultation_fee']}" if "consultation_fee" in row else ""
+                fee_str = f" with a consultation fee of ₹{row['consultation_fee']}" if "consultation_fee" in row else ""
                 return f"**{row['name']}** is in the **{row['dept_name']}** department ({row['specialization']}){fee_str}."
 
             # Check for section queries (OS, Java, AIA, RDBMS, ADT, Tutor, Strength, Pass %, Attendance)
@@ -134,16 +151,16 @@ class ResultSummarizer:
                 
                 if metric_col:
                     val = row[metric_col]
-                    val_str = f"{val}%" if "percentage" in metric_col or "%" in str(val) else f"{val}"
+                    val_str = f"{val}%" if "percentage" in metric_col or "%" in str(val) else format_metric_value(metric_col, val)
                     metric_label = metric_col.replace("_percentage", "").replace("_", " ")
                     return f"**{row['name']}** has the highest {metric_label} at **{val_str}**."
 
             name_key = next((k for k in ["name", "student_name", "dept_name", "category_name", "product_name"] if k in row), None)
             if name_key:
-                details = ", ".join([f"**{k.replace('_', ' ').title()}**: {v}" for k, v in row.items() if k != name_key and v is not None])
+                details = ", ".join([f"**{k.replace('_', ' ').title()}**: {format_metric_value(k, v)}" for k, v in row.items() if k != name_key and v is not None])
                 return f"Details for **{row[name_key]}**: {details}."
             else:
-                details = ", ".join([f"**{k.replace('_', ' ').title()}**: {v}" for k, v in row.items() if v is not None])
+                details = ", ".join([f"**{k.replace('_', ' ').title()}**: {format_metric_value(k, v)}" for k, v in row.items() if v is not None])
                 return f"Result: {details}."
 
         # Case 3: Top N ranking (e.g., Top 5 students with highest CGPA or attendance)
@@ -156,7 +173,8 @@ class ResultSummarizer:
             for i, r in enumerate(rows, 1):
                 name = r.get("name", "Unknown")
                 score = r.get(metric_col, "")
-                items.append(f"{i}. **{name}** ({score})")
+                score_str = format_metric_value(metric_col, score)
+                items.append(f"{i}. **{name}** ({score_str})")
             
             return f"Here are the top {row_count} records with the highest {metric_label}:\n\n" + "\n".join(items)
 
@@ -184,7 +202,7 @@ class ResultSummarizer:
             if metric_cols and row_count <= 5:
                 summary_items = []
                 for r in rows:
-                    m_strs = [f"{c.replace('_', ' ').title()}: **{r.get(c)}**" for c in metric_cols if r.get(c) is not None]
+                    m_strs = [f"{c.replace('_', ' ').title()}: **{format_metric_value(c, r.get(c))}**" for c in metric_cols if r.get(c) is not None]
                     label_val = r.get(label_col, "Record")
                     summary_items.append(f"• **{label_val}** ({', '.join(m_strs)})")
                 return f"Breakdown across **{label_col.replace('_', ' ').title()}** ({row_count} records returned):\n\n" + "\n".join(summary_items)

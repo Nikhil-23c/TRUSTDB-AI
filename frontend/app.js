@@ -151,13 +151,44 @@ function Icon({ name, className = "w-4 h-4" }) {
 // =============================================================================
 // CONSTANTS
 // =============================================================================
-const DEMO_QUESTIONS = [
-  { label: "Section A Tutor", query: "Who is the tutor of section A?" },
-  { label: "Dept Count", query: "How many students are in the AI department?" },
-  { label: "0-Row Guard", query: "Show students with attendance above 100%." },
-  { label: "Highest Attendance", query: "Who has the highest attendance?" },
-  { label: "Tutors Initial A", query: "List the tutors who have names starting with A." },
-];
+const DEMO_SCENARIOS_BY_DB = {
+  college_records: [
+    { label: "Section A Tutor", query: "Who is the tutor of section A?" },
+    { label: "OS Faculty A", query: "Who is the os faculty of section A?" },
+    { label: "AI Dept Count", query: "How many students are in the AI department?" },
+    { label: "0-Row Guard", query: "Show students with attendance above 100%." },
+    { label: "Top Attendance", query: "Who has the highest attendance?" },
+  ],
+  ecommerce_store: [
+    { label: "Top 5 Products", query: "What are the top 5 most expensive products?" },
+    { label: "Customers A-Z", query: "List all customers in alphabetical order" },
+    { label: "Revenue by Status", query: "Total orders and revenue by order status" },
+    { label: "Average Price", query: "What is the average price of products?" },
+    { label: "Membership Tiers", query: "Customer count by membership tier" },
+  ],
+  healthcare: [
+    { label: "Doctors A-Z", query: "List all doctors in alphabetical order" },
+    { label: "Cardiologists", query: "List all doctors in Cardiology department" },
+    { label: "Top Experience", query: "List doctors ordered by experience years" },
+    { label: "Blood Groups", query: "Show patient count by blood group" },
+    { label: "Billing Status", query: "Total billing amount by payment status" },
+  ],
+  hospital_records: [
+    { label: "Top Treatments", query: "What are the top 3 most expensive treatments?" },
+    { label: "Patients A-Z", query: "List all patients in alphabetical order" },
+    { label: "Doctors & Specs", query: "List all doctors and their specializations" },
+    { label: "Admissions", query: "Show patient count by admission status" },
+    { label: "Billing & Insurance", query: "Total billing amount and insurance coverage by payment status" },
+  ],
+  banking_finance: [
+    { label: "Top Accounts", query: "What are the top 5 accounts with the highest balance?" },
+    { label: "Branches A-Z", query: "List all branches in alphabetical order" },
+    { label: "Transaction Volume", query: "Total transaction volume and amount by transaction type" },
+    { label: "High Interest Loans", query: "List all loans with interest rate above 7%" },
+    { label: "Loan Portfolio", query: "Total loan amount and count by loan status" },
+  ],
+};
+const DEMO_QUESTIONS = DEMO_SCENARIOS_BY_DB.college_records;
 
 const CURATED_PROMPTS = {
   college_records: [
@@ -209,8 +240,8 @@ function findVerifiedColumn(rawVal, rows, columns) {
   const clean = str.replace(/^[*_`"']+|[*_`"']+$/g, '').trim().toLowerCase();
   if (!clean || clean.length === 0) return null;
 
-  // Clean numeric representation
-  const cleanNumStr = clean.replace(/%$/, '');
+  // Clean numeric representation: strip ₹, Rs, INR, $, commas, and %
+  const cleanNumStr = clean.replace(/^(?:₹|rs\.?|inr|\$|€|£)\s*/i, '').replace(/,/g, '').replace(/%$/, '');
   const isNum = !isNaN(Number(cleanNumStr)) && cleanNumStr !== '';
   const numVal = isNum ? parseFloat(cleanNumStr) : null;
 
@@ -234,7 +265,10 @@ function findVerifiedColumn(rawVal, rows, columns) {
       if (numVal !== null) {
         let dbNum = null;
         if (typeof dbVal === 'number') dbNum = dbVal;
-        else if (typeof dbVal === 'string' && !isNaN(Number(dbVal))) dbNum = parseFloat(dbVal);
+        else if (typeof dbVal === 'string') {
+          const parsed = parseFloat(dbVal.replace(/^(?:₹|rs\.?|inr|\$|€|£)\s*/i, '').replace(/,/g, ''));
+          if (!isNaN(parsed)) dbNum = parsed;
+        }
         if (dbNum !== null && Math.abs(dbNum - numVal) < 0.01) {
           return c.toUpperCase();
         }
@@ -259,7 +293,7 @@ function VerifiedToken({ text, column }) {
 
 function renderTextWithVerifiedNumbers(text, rows, columns, keyGen) {
   if (!text) return [];
-  const numRegex = /(\b\d+(?:\.\d+)?%?\b)/g;
+  const numRegex = /((?:₹|Rs\.?|INR|\$)?\s*\b\d+(?:,\d+)*(?:\.\d+)?%?\b)/gi;
   const parts = text.split(numRegex);
   const elements = [];
   for (const part of parts) {
@@ -365,6 +399,24 @@ function VerificationBadge({ verification }) {
 // =============================================================================
 // DATA TABLE — bordered, sticky header, paginated, searchable
 // =============================================================================
+function formatTableCell(col, val) {
+  if (val === null || val === undefined) return h('span', { className: 'text-[var(--text-muted)] italic' }, 'NULL');
+  const c = col.toLowerCase();
+  const isMonetary = (
+    c.includes('price') || c.includes('amount') || c.includes('salary') ||
+    c.includes('budget') || c.includes('balance') || c.includes('fee') ||
+    c.includes('cost') || c.includes('revenue') || c.includes('bill') ||
+    c.includes('loan') || c.includes('spent') || c.includes('volume')
+  ) && !c.includes('count') && !c.includes('id') && !c.includes('pct') && !c.includes('percentage') && !c.includes('rate');
+
+  if (isMonetary && (typeof val === 'number' || (!isNaN(val) && val !== ''))) {
+    const num = Number(val);
+    const formatted = Number.isInteger(num) ? num.toLocaleString('en-IN') : num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `₹${formatted}`;
+  }
+  return String(val);
+}
+
 function DataTable({ columns, rows, highlightFirst = false }) {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -448,7 +500,7 @@ function DataTable({ columns, rows, highlightFirst = false }) {
                         }
                       },
                         row[col] !== null && row[col] !== undefined
-                          ? String(row[col])
+                          ? formatTableCell(col, row[col])
                           : h('span', { className: 'text-[var(--text-muted)] italic' }, 'NULL')
                       )
                     )
@@ -926,10 +978,13 @@ function ErrorPanel({ message, onRetry }) {
 }
 
 // =============================================================================
-// DEMO LAB — collapsible, still calls backend
+// DEMO LAB — collapsible, dynamically updates based on active database
 // =============================================================================
-function DemoLab({ onRunQuery }) {
+function DemoLab({ activeDb, onRunQuery }) {
   const [isOpen, setIsOpen] = useState(false);
+  const scenarios = (DEMO_SCENARIOS_BY_DB && DEMO_SCENARIOS_BY_DB[activeDb]) || (
+    CURATED_PROMPTS[activeDb] ? CURATED_PROMPTS[activeDb].map((q, idx) => ({ label: `Query #${idx + 1}`, query: q })) : (DEMO_SCENARIOS_BY_DB ? DEMO_SCENARIOS_BY_DB.college_records : [])
+  );
   return h('div', { className: 'rounded-xl border border-[var(--border-subtle)] overflow-hidden' },
     h('button', {
       onClick: () => setIsOpen(v => !v),
@@ -938,16 +993,16 @@ function DemoLab({ onRunQuery }) {
       h('div', { className: 'flex items-center space-x-2' },
         h(Icon, { name: 'flask', className: 'w-3.5 h-3.5 text-[var(--champagne)]' }),
         h('span', { className: 'text-xs font-semibold text-[var(--text-primary)]' }, 'Demo Lab'),
-        h('span', { className: 'text-[10px] font-mono text-[var(--text-muted)]' }, `${DEMO_QUESTIONS.length} scenarios`)
+        h('span', { className: 'text-[10px] font-mono text-[var(--text-muted)]' }, `${scenarios.length} scenarios`)
       ),
       h(Icon, { name: isOpen ? 'chevronDown' : 'chevronRight', className: 'w-3.5 h-3.5 text-[var(--text-muted)]' })
     ),
     isOpen && h('div', { className: 'px-4 py-3 bg-[var(--bg-surface-soft)] border-t border-[var(--border-subtle)] space-y-1.5' },
       h('p', { className: 'text-[10px] text-[var(--text-muted)] font-mono pb-1' }, 'Click to run against live backend →'),
-      DEMO_QUESTIONS.map((d, i) =>
+      scenarios.map((d, i) =>
         h('button', {
           key: i,
-          onClick: () => onRunQuery(d.query),
+          onClick: () => onRunQuery(d.query, activeDb),
           className: 'w-full text-left flex items-center justify-between px-2.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--champagne-border)] hover:bg-[var(--bg-surface-hover)] transition group text-xs'
         },
           h('div', { className: 'flex items-center space-x-2 min-w-0' },
@@ -1580,8 +1635,8 @@ function App() {
               )
             ),
 
-            // Demo Lab (collapsed by default)
-            h(DemoLab, { onRunQuery: (q) => { setActiveDb("college_records"); handleSendQuery(q, "college_records"); } })
+            // Demo Lab (collapsed by default, dynamically synced with activeDb)
+            h(DemoLab, { activeDb, onRunQuery: (q, dbId) => { const target = dbId || activeDb; setActiveDb(target); handleSendQuery(q, target); } })
           ),
 
           // RIGHT: Result area

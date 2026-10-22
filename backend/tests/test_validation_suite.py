@@ -48,7 +48,7 @@ async def test_req1_exact_record_retrieval(db_manager):
     rows_hc = exec_hc["rows"]
     assert len(rows_hc) >= 1
     assert rows_hc[0]["name"] == "Dr. Robert Chen"
-    assert rows_hc[0]["consultation_fee"] == 150.0
+    assert rows_hc[0]["consultation_fee"] == 1500.0
 
     # 1c. API endpoint preserves exact user question
     transport = ASGITransport(app=app)

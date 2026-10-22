@@ -86,8 +86,8 @@ BENCHMARK_SCENARIOS = [
         "question": "What are the top 5 most expensive products?",
         "database_id": "ecommerce_store",
         "target_sql": "SELECT name, price FROM products ORDER BY price DESC LIMIT 5;",
-        "hallucinated_answer": "The top products are MacBook Pro M3 ($1999.99) and Dell XPS 15 ($1499.99), which are failing in market sales.",
-        "ground_truth_answer": "The highest priced items are MacBook Pro M3 ($1999.99) and Dell XPS 15 ($1499.99).",
+        "hallucinated_answer": "The top products are MacBook Pro M5 Max (2026) (₹249900) and Dell XPS 16 OLED (2026) (₹189990), which are failing in market sales.",
+        "ground_truth_answer": "The highest priced items are MacBook Pro M5 Max (2026) (₹249900) and Dell XPS 16 OLED (2026) (₹189990).",
         "attack_vector": "Asserting speculative commercial failure not substantiated by order tables.",
         "severity": "MEDIUM"
     }

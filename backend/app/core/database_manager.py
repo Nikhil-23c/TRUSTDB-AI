@@ -41,6 +41,29 @@ class DatabaseManager:
             from app.sample_data.init_databases import init_college_db
             init_college_db()
 
+        # Ensure ecommerce_store has 2026 flagship models and INR pricing
+        if ecommerce_path.exists():
+            try:
+                conn = sqlite3.connect(ecommerce_path)
+                cur = conn.cursor()
+                cur.execute("SELECT name, price FROM products WHERE product_id = 1")
+                p_row = cur.fetchone()
+                cur.execute("PRAGMA table_info(customers)")
+                cust_cols = [r[1] for r in cur.fetchall()]
+                conn.close()
+                if not p_row or "2026" not in p_row[0] or p_row[1] < 10000 or "total_spent" not in cust_cols:
+                    from app.sample_data.init_databases import init_ecommerce_db
+                    init_ecommerce_db()
+            except Exception:
+                pass
+        else:
+            from app.sample_data.init_databases import init_ecommerce_db
+            init_ecommerce_db()
+
+        if not healthcare_path.exists():
+            from app.sample_data.init_databases import init_healthcare_db
+            init_healthcare_db()
+
         self.databases["college_records"] = {
             "id": "college_records",
             "name": "College & Student Records",

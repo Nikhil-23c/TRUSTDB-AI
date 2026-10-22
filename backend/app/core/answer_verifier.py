@@ -293,8 +293,14 @@ class AnswerVerifier:
     @staticmethod
     def _extract_numbers(text: str) -> List[float]:
         """Extracts numerical digits, percentages, floats, and currencies from text."""
+        if not text:
+            return []
         # Strip markdown bolding / formatting
-        clean = re.sub(r'[*_`#]', '', text)
+        clean = re.sub(r'[*_`#]', '', str(text))
+        # Strip currency symbols and abbreviations before numbers: ₹, Rs., Rs, INR, $, €, £
+        clean = re.sub(r'(?:₹|rs\.?|inr|\$|€|£)\s*', '', clean, flags=re.IGNORECASE)
+        # Strip commas in formatted numbers like 2,49,900 or 1,000.50
+        clean = re.sub(r'(?<=\d),(?=\d)', '', clean)
         # Find floats, ints, percentages
         pattern = r'\b(?<![a-zA-Z_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?\b'
         matches = re.findall(pattern, clean)
@@ -472,8 +478,9 @@ class AnswerVerifier:
             if not ent_clean or len(ent_clean) < 2:
                 continue
 
-            # 1. Ignore if pure number or percentage
-            if re.match(r'^\s*[-+]?\d+(?:\.\d+)?%?\s*$', ent_clean):
+            # 1. Ignore if pure number, percentage, or currency-formatted amount
+            clean_curr = re.sub(r'^(?:₹|rs\.?|inr|\$|€|£)\s*', '', ent_clean.strip(), flags=re.IGNORECASE).replace(',', '')
+            if re.match(r'^\s*[-+]?\d+(?:\.\d+)?%?\s*$', clean_curr):
                 continue
 
             # 2. Ignore if row count quantifier
