@@ -14,6 +14,7 @@ from app.core.database_manager import db_manager
 from app.core.nl_to_sql import NLToSQLEngine
 from app.core.query_validator import QueryValidator
 from app.config import settings
+from app.core.benchmark import evaluate_labeled_cases
 
 router = APIRouter(prefix="/api/hallucination", tags=["hallucination"])
 
@@ -92,6 +93,20 @@ BENCHMARK_SCENARIOS = [
         "severity": "MEDIUM"
     }
 ]
+
+class LabeledBenchmarkCase(BaseModel):
+    id: str = Field(min_length=1, max_length=100)
+    question: str = Field(min_length=1, max_length=2000)
+    answer: str = Field(min_length=1, max_length=10000)
+    expected_hallucination: bool
+    sql: Optional[str] = Field(default="", max_length=10000)
+    columns: List[str] = Field(default_factory=list, max_length=100)
+    rows: List[Dict[str, Any]] = Field(default_factory=list, max_length=100)
+
+
+class BenchmarkEvaluationRequest(BaseModel):
+    cases: List[LabeledBenchmarkCase] = Field(min_length=1, max_length=500)
+
 
 class TestHallucinationRequest(BaseModel):
     question: str
@@ -179,6 +194,19 @@ async def test_candidate_answer(req: TestHallucinationRequest):
         ground_truth_rows=rows[:10],
         columns=columns
     )
+
+@router.post("/evaluate")
+async def evaluate_benchmark(req: BenchmarkEvaluationRequest):
+    """
+    Evaluate the verifier against a caller-supplied, independently labelled
+    dataset. Labels are the ground truth; results are limited to this dataset.
+    """
+    try:
+        cases = [case.model_dump() for case in req.cases]
+        return evaluate_labeled_cases(cases)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 
 @router.get("/telemetry")
 async def get_hallucination_telemetry():
