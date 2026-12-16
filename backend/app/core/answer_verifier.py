@@ -95,6 +95,20 @@ class AnswerVerifier:
             clean_answer, numeric_res, entity_res, claim_res, aggregate_res, row_count
         )
 
+        # If a sentence cannot be tied to evidence at claim level, do not label
+        # the whole answer VERIFIED merely because coarse checks found no mismatch.
+        has_unverified_claim = any(
+            claim.get("status") == "UNVERIFIED" for claim in claims_breakdown
+        )
+        if has_unverified_claim and is_grounded:
+            is_grounded = False
+            score = min(score, 75)
+            status = AnswerVerifier._score_to_status(score)
+            reason = (
+                "Some claims lack a direct evidence link; human review is required. "
+                + reason
+            )
+
         hallucination_risk_pct = max(0, min(100, 100 - score))
         if hallucination_risk_pct <= 10:
             hallucination_risk_level = "MINIMAL"
