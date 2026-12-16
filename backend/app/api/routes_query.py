@@ -181,8 +181,11 @@ async def process_question(req: QueryRequest):
             status=verification_data["status"],
             grounded=verification_data["grounded"],
             reliability_score=verification_data["reliability_score"],
+            hallucination_risk_pct=verification_data["hallucination_risk_pct"],
+            hallucination_risk_level=verification_data["hallucination_risk_level"],
             reason=verification_data["reason"],
             evidence=verification_data["evidence"],
+            claims_breakdown=verification_data["claims_breakdown"],
             verification_latency_ms=verification_data["verification_latency_ms"],
             checks=verification_data["checks"]
         )
@@ -205,7 +208,7 @@ async def process_question(req: QueryRequest):
                 step_id=3,
                 name="SQL Security Verified",
                 status="SAFE",
-                description="Verified 100% read-only, no injection chaining, limit clamped."
+                description="Passed application-level SQL checks; enforce read-only access with database credentials and permissions as an additional security boundary."
             ),
             TrustPipelineStep(
                 step_id=4,
@@ -320,8 +323,11 @@ async def verify_custom_answer(req: VerifyRequest):
         status=verification["status"],
         grounded=verification["grounded"],
         reliability_score=verification["reliability_score"],
+        hallucination_risk_pct=verification["hallucination_risk_pct"],
+        hallucination_risk_level=verification["hallucination_risk_level"],
         reason=verification["reason"],
         evidence=verification["evidence"],
+        claims_breakdown=verification["claims_breakdown"],
         verification_latency_ms=verification["verification_latency_ms"],
         checks=verification["checks"]
     )
