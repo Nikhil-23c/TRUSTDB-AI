@@ -197,7 +197,18 @@ class AnswerVerifier:
         # Remove list ordinals before splitting so "1. Arun" does not become a
         # standalone numeric claim; preserve decimal values such as 9.85.
         answer_for_claims = re.sub(r'(?m)^\s*\d+[.)]\s*', '', answer)
-        sentences = [s.strip() for s in re.split(r'(?<=[!?])\s+|(?<=\.)\s+|\n+', answer_for_claims) if s.strip()]
+        # Protect common honorifics (Mrs., Mr., Dr.) from being treated as sentence ends.
+        answer_for_claims = re.sub(
+            r'\b(Mrs|Mr|Ms|Dr|Prof)\.',
+            r'\1<PERIOD>',
+            answer_for_claims,
+            flags=re.IGNORECASE
+        )
+        sentences = [
+            s.strip().replace("<PERIOD>", ".")
+            for s in re.split(r'(?<=[!?])\s+|(?<=\.)\s+|\n+', answer_for_claims)
+            if s.strip()
+        ]
         
         unmatched_nums = set(numeric_res.get("unmatched_numbers", []))
         unmatched_ents = [e.lower() for e in entity_res.get("unmatched_entities", [])]
