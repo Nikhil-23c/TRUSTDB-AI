@@ -5,9 +5,9 @@
 
 ## 🌟 Overview
 
-**Neura-X** is an enterprise AI database assistant that converts natural-language questions into safe, validated database queries and **verifies every AI-generated answer against the actual database results before presenting it to the user**.
+**Neura-X** is an enterprise AI database assistant that converts natural-language questions into safe, validated database queries and **checks AI-generated answers against returned database evidence before presenting them to the user**.
 
-By merging database question answering (**PS7**) with a dedicated hallucination-prevention layer (**PS2**), Neura-X guarantees that the AI **never invents facts, numbers, or entities** that are unsupported by the database ground truth.
+By merging database question answering (**PS7**) with a dedicated hallucination-prevention layer (**PS2**), Neura-X is designed to flag unsupported facts, numbers, and entities. Verification remains heuristic and should be evaluated against labelled test cases.
 
 ---
 
@@ -68,8 +68,8 @@ Neura-X provides a clear confidence indicator from **0 to 100**:
 
 | Score Range | Status | Interpretation | Action |
 |---|---|---|---|
-| **90 – 100** | `VERIFIED` | 100% grounded in database evidence | Displayed with green badge |
-| **70 – 89** | `MOSTLY VERIFIED` | Supported with minor stylistic phrasing | Displayed with cyan badge |
+| **90 – 100** | `VERIFIED` | Passed the implemented verification checks; not a guarantee of truth | Displayed with green badge |
+| **70 – 89** | `MOSTLY VERIFIED` | Passed most checks; review evidence and context | Displayed with cyan badge |
 | **40 – 69** | `NEEDS REVIEW` | Contains claims or values not verifiable from result | Displayed with amber alert |
 | **0 – 39** | `UNVERIFIED` | Hallucination, numeric mismatch, or unsupported facts | Flagged with red warning |
 
@@ -177,3 +177,42 @@ All unit and integration tests (29 tests) will run covering SQL safety, heuristi
 - **Backend**: Python 3.9+, FastAPI, SQLAlchemy, SQLite, Pydantic, sqlparse, google-genai
 - **Frontend**: React 18, Tailwind CSS, Chart.js, Lucide Icons, Web Speech API
 - **Testing**: Pytest, HTTPX, AnyIO
+
+---
+
+## 🧪 Evaluation Lab
+
+The local UI includes a labelled benchmark runner at:
+
+`http://localhost:8000/static/benchmark.html`
+
+It sends independently labelled cases to `POST /api/hallucination/evaluate` and calculates:
+- Accuracy, precision, recall, F1, specificity.
+- False-positive and false-negative rates.
+- Mean and median verification latency.
+- Confusion matrix and per-case classifications.
+
+Use reviewed ground-truth labels. Metrics describe only the submitted test set and must not be presented as a guarantee of real-world accuracy.
+
+### Example benchmark request
+
+```json
+{
+  "cases": [
+    {
+      "id": "arun-correct",
+      "question": "What is Arun's attendance?",
+      "sql": "SELECT name, attendance_percentage FROM attendance",
+      "columns": ["name", "attendance_percentage"],
+      "rows": [{"name": "Arun", "attendance_percentage": 96}],
+      "answer": "Arun has 96% attendance.",
+      "expected_hallucination": false
+    }
+  ]
+}
+```
+
+### Security notes
+- SQLite connections are placed in database-level `PRAGMA query_only` mode by the application.
+- SQL text validation is an additional guardrail, not a replacement for least-privilege credentials, table permissions, timeouts, and deployment-level controls.
+- The subject-to-value attribution logic is a conservative heuristic. Complex multi-entity, comparative, causal, and non-numeric claims may require human review or a separately evaluated semantic verifier.
