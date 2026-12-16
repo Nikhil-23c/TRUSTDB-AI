@@ -194,8 +194,10 @@ class AnswerVerifier:
     ) -> List[Dict[str, Any]]:
         """Generates token-level claim classification for UI visualization."""
         claims = []
-        # Split on sentence boundaries without breaking decimal values (e.g. 9.85).
-        sentences = [s.strip() for s in re.split(r'(?<=[!?])\s+|(?<=\.)\s+|\n+', answer) if s.strip()]
+        # Remove list ordinals before splitting so "1. Arun" does not become a
+        # standalone numeric claim; preserve decimal values such as 9.85.
+        answer_for_claims = re.sub(r'(?m)^\s*\d+[.)]\s*', '', answer)
+        sentences = [s.strip() for s in re.split(r'(?<=[!?])\s+|(?<=\.)\s+|\n+', answer_for_claims) if s.strip()]
         
         unmatched_nums = set(numeric_res.get("unmatched_numbers", []))
         unmatched_ents = [e.lower() for e in entity_res.get("unmatched_entities", [])]
