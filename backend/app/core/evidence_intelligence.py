@@ -51,7 +51,13 @@ def _entity_columns(columns: List[str]) -> List[str]:
     candidates = []
     for col in columns:
         low = col.casefold()
-        if any(key in low for key in _NAME_KEYS) and not any(key in low for key in _ID_KEYS):
+        # Do not use substring matching for "id": it also appears inside
+        # "name", which caused ordinary name columns to be discarded.
+        if (
+            any(key in low for key in _NAME_KEYS)
+            and low != "id"
+            and not low.endswith("_id")
+        ):
             candidates.append(col)
     return candidates
 
