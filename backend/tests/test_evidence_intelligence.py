@@ -33,4 +33,4 @@ def test_missing_value_is_not_claimed_false():
 
 def test_empty_result_is_insufficient_evidence():
     result = analyze_evidence("Arun has a CGPA of 9.1.", [], ["name", "cgpa"])
-    assert result["claims"][0]["status"] == "CONTRADICTED"
+    assert result["claims"][0]["status"] == "INSUFFICIENT_EVIDENCE"
