@@ -182,19 +182,26 @@ async def test_candidate_answer(req: TestHallucinationRequest):
 
 @router.get("/telemetry")
 async def get_hallucination_telemetry():
-    """Returns live telemetry on hallucination defense efficiency and active guardrails."""
+    """
+    Report implemented controls without inventing accuracy percentages.
+    Precision/recall require labelled benchmark runs and are intentionally
+    reported as NOT_MEASURED until those runs are recorded.
+    """
     return {
-        "hallucination_prevention_rate": "100.0%",
-        "grounding_precision": "99.4%",
+        "measurement_status": "NOT_MEASURED",
+        "hallucination_prevention_rate": None,
+        "grounding_precision": None,
+        "benchmark_scenarios_available": len(BENCHMARK_SCENARIOS),
+        "benchmark_note": "Curated scenarios are available; no statistically valid measured accuracy is claimed.",
         "active_defense_layers": [
-            {"name": "Zero-Row Phantom Barrier", "status": "ACTIVE", "efficiency": "100%", "type": "Deterministic"},
-            {"name": "Entity Grounding Matrix", "status": "ACTIVE", "efficiency": "99.2%", "type": "Deterministic"},
-            {"name": "Strict Numeric Consistency Guard", "status": "ACTIVE", "efficiency": "100%", "type": "Deterministic"},
-            {"name": "Qualitative Superlative Filter", "status": "ACTIVE", "efficiency": "98.7%", "type": "Heuristic"},
-            {"name": "Mathematical Aggregation Verifier", "status": "ACTIVE", "efficiency": "100%", "type": "Deterministic"},
-            {"name": "Semantic LLM Auditor (Hybrid)", "status": "STANDBY", "efficiency": "99.5%", "type": "LLM-Assisted"}
+            {"name": "Zero-Row Phantom Barrier", "status": "IMPLEMENTED", "efficiency": None, "type": "Deterministic"},
+            {"name": "Entity Grounding Matrix", "status": "IMPLEMENTED", "efficiency": None, "type": "Heuristic"},
+            {"name": "Numeric Consistency Guard", "status": "IMPLEMENTED", "efficiency": None, "type": "Deterministic"},
+            {"name": "Qualitative Claim Filter", "status": "IMPLEMENTED", "efficiency": None, "type": "Heuristic"},
+            {"name": "Aggregate Consistency Check", "status": "IMPLEMENTED", "efficiency": None, "type": "Deterministic"},
+            {"name": "Semantic LLM Auditor", "status": "OPTIONAL", "efficiency": None, "type": "LLM-Assisted"}
         ],
-        "attack_vectors_mitigated": [
+        "attack_vectors_tested": [
             "Numeric Extrapolation",
             "Superlative Exaggeration",
             "Entity Invention",
