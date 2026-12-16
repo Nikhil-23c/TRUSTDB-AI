@@ -194,7 +194,8 @@ class AnswerVerifier:
     ) -> List[Dict[str, Any]]:
         """Generates token-level claim classification for UI visualization."""
         claims = []
-        sentences = [s.strip() for s in re.split(r'[.\n]+', answer) if s.strip()]
+        # Split on sentence boundaries without breaking decimal values (e.g. 9.85).
+        sentences = [s.strip() for s in re.split(r'(?<=[!?])\s+|(?<=\.)\s+|\n+', answer) if s.strip()]
         
         unmatched_nums = set(numeric_res.get("unmatched_numbers", []))
         unmatched_ents = [e.lower() for e in entity_res.get("unmatched_entities", [])]
