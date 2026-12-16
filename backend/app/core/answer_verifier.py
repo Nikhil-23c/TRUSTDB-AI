@@ -362,33 +362,55 @@ class AnswerVerifier:
             row_values.append(values)
 
         if number_hits:
-            used_numbers = set()
-            used_entity_rows = set()
-            # Assign each numeric mention to its nearest entity. This handles
-            # balanced constructions such as "Arun 9.85 and Divya 9.62".
-            for number_start, number_end, number_value in number_hits:
-                nearest_entity = min(
-                    entity_hits,
-                    key=lambda item: min(abs(number_start - item[1]), abs(item[0] - number_end))
-                )
-                entity_start, entity_end, entity, row_index = nearest_entity
-                if not any(abs(number_value - value) < 0.01 for value in row_values[row_index]):
+            # Split coordinated clauses before attribution. Pure character
+            # proximity is unsafe: in "Arun 9.85 and Divya 9.62", 9.85 is
+            # physically closer to the following name but belongs to Arun.
+            clauses = re.split(
+                r'\s+\b(?:and|while|whereas|but)\b\s+',
+                numeric_sentence,
+                flags=re.IGNORECASE
+            )
+            attributed_numbers = 0
+            for clause in clauses:
+                clause_entities = []
+                for entity, row_index in entities:
+                    if re.search(re.escape(entity), clause, flags=re.IGNORECASE):
+                        clause_entities.append((entity, row_index))
+                clause_numbers = [
+                    float(m.group(0).rstrip("%"))
+                    for m in re.finditer(numeric_pattern, clause)
+                ]
+                if not clause_numbers:
+                    if clause_entities:
+                        return {
+                            "passed": False,
+                            "details": "A named entity appears in a claim clause without a numeric value to verify."
+                        }
+                    continue
+                clause_rows = {row_index for _, row_index in clause_entities}
+                if len(clause_rows) != 1:
                     return {
                         "passed": False,
-                        "details": f"Value {number_value:g} is not present in the same database row as '{entity}'."
+                        "details": "A numeric claim clause does not identify exactly one database entity."
                     }
-                used_numbers.add((number_start, number_end))
-                used_entity_rows.add(row_index)
+                row_index = next(iter(clause_rows))
+                entity = clause_entities[0][0]
+                for number_value in clause_numbers:
+                    if not any(abs(number_value - value) < 0.01 for value in row_values[row_index]):
+                        return {
+                            "passed": False,
+                            "details": f"Value {number_value:g} is not present in the same database row as '{entity}'."
+                        }
+                    attributed_numbers += 1
 
-            entity_rows = {item[3] for item in entity_hits}
-            if len(used_numbers) != len(number_hits) or not entity_rows.issubset(used_entity_rows):
+            if attributed_numbers != len(number_hits):
                 return {
                     "passed": False,
-                    "details": "At least one numeric assertion or named entity could not be linked to the same database row."
+                    "details": "At least one numeric assertion could not be attributed to a named database entity."
                 }
             return {
                 "passed": True,
-                "details": "Each numeric assertion is linked to the nearest named entity's database row."
+                "details": "Each numeric assertion is linked to the database row named in its claim clause."
             }
 
         # Non-numeric statements can be grounded when they reproduce multiple
