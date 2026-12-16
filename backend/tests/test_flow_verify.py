@@ -32,7 +32,6 @@ async def test_live_query_flow():
             assert data["row_count"] == expected_row_count
             assert len(data["rows"]) == expected_row_count
             
-            print("VERIFY DEBUG", data["verification"])
             # 4. Verification matches
             assert data["verification"]["status"] == "VERIFIED", data["verification"]
             assert data["verification"]["reliability_score"] >= min_reliability
