@@ -48,7 +48,7 @@ USER QUESTION
 
 Neura-X employs a **two-tier hybrid verification architecture** to ensure maximum reliability and sub-millisecond latency:
 
-### Layer 1: Deterministic Verification (Fast Path, <2ms)
+### Layer 1: Deterministic Verification (Fast Path)
 - **Numeric Consistency**: Extracts all numbers, percentages, and currencies from the AI answer and verifies that every value exists in the returned dataset.
 - **Entity & Name Consistency**: Validates that all names, products, and departments mentioned in the answer actually exist in the result rows.
 - **Empty Result Guard**: If the database returns 0 rows, asserts that the answer correctly reports no records and did not invent data.
@@ -168,7 +168,7 @@ Open your browser at:
 ```powershell
 pytest -v
 ```
-All unit and integration tests (29 tests) will run covering SQL safety, heuristic NL2SQL, hallucination detection, empty result guards, and API endpoints.
+The backend unit and integration tests cover SQL safety, NL-to-SQL behavior, hallucination checks, empty-result guards, and API endpoints.
 
 ---
 
