@@ -147,6 +147,9 @@ def analyze_evidence(
                         "record": rows[idx],
                     } for idx in candidate_rows]
                     explanation = "The named entity is present, but the asserted numeric value is not available in its returned row."
+        elif not rows:
+            status = "INSUFFICIENT_EVIDENCE"
+            explanation = "The query returned no records, so this result set cannot establish or refute the claim."
         elif claimed_numbers:
             # Numeric claims without a resolved entity can be located, but are
             # not treated as fully supported unless the value is unique.
