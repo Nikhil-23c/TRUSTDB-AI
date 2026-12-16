@@ -332,17 +332,18 @@ class AnswerVerifier:
                 if isinstance(value, str) and len(value.strip()) > 1:
                     entities.append((value.strip(), row_index))
 
+        # Ignore a leading ordered-list index (e.g. '1. Arun (9.85)') before
+        # locating both entities and numeric mentions so their offsets align.
+        numeric_sentence = re.sub(r'^\s*\d+[.)]\s*', '', clean_sentence)
         entity_hits = []
         for entity, row_index in entities:
-            for match in re.finditer(re.escape(entity), clean_sentence, flags=re.IGNORECASE):
+            for match in re.finditer(re.escape(entity), numeric_sentence, flags=re.IGNORECASE):
                 entity_hits.append((match.start(), match.end(), entity, row_index))
 
         if not entity_hits:
             return {"passed": False, "details": "No database entity could be linked to this claim."}
 
         entity_hits.sort(key=lambda item: item[0])
-        # Ignore a leading ordered-list index (e.g. '1. Arun (9.85)').
-        numeric_sentence = re.sub(r'^\s*\d+[.)]\s*', '', clean_sentence)
         numeric_pattern = r'(?<![A-Za-z_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?'
         number_hits = [
             (m.start(), m.end(), float(m.group(0).rstrip("%")))
@@ -362,20 +363,28 @@ class AnswerVerifier:
 
         if number_hits:
             used_numbers = set()
-            for start, end, entity, row_index in entity_hits:
-                nearest = min(number_hits, key=lambda item: min(abs(item[0] - end), abs(start - item[1])))
-                number_value = nearest[2]
+            used_entity_rows = set()
+            # Assign each numeric mention to its nearest entity. This handles
+            # balanced constructions such as "Arun 9.85 and Divya 9.62".
+            for number_start, number_end, number_value in number_hits:
+                nearest_entity = min(
+                    entity_hits,
+                    key=lambda item: min(abs(number_start - item[1]), abs(item[0] - number_end))
+                )
+                entity_start, entity_end, entity, row_index = nearest_entity
                 if not any(abs(number_value - value) < 0.01 for value in row_values[row_index]):
                     return {
                         "passed": False,
                         "details": f"Value {number_value:g} is not present in the same database row as '{entity}'."
                     }
-                used_numbers.add((nearest[0], nearest[1]))
+                used_numbers.add((number_start, number_end))
+                used_entity_rows.add(row_index)
 
-            if len(used_numbers) != len(number_hits):
+            entity_rows = {item[3] for item in entity_hits}
+            if len(used_numbers) != len(number_hits) or not entity_rows.issubset(used_entity_rows):
                 return {
                     "passed": False,
-                    "details": "At least one numeric assertion could not be attributed to a named database entity."
+                    "details": "At least one numeric assertion or named entity could not be linked to the same database row."
                 }
             return {
                 "passed": True,
