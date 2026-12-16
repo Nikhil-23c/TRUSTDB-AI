@@ -129,7 +129,7 @@ class AnswerVerifier:
         }
 
         # 7. Semantic LLM Verification (Slow Path for ambiguous / needs review cases when LLM is active)
-        if (score < 80 or not is_grounded) and provider in ["gemini", "openai"] and api_key:
+        if (score < 80 or not is_grounded) and provider == "gemini" and api_key:
             try:
                 semantic_res = AnswerVerifier._semantic_verify_llm(
                     user_query=user_query,
