@@ -255,7 +255,7 @@ async def test_api_dedicated_verify_endpoint():
         })
         assert res.status_code == 200
         data = res.json()
-        assert data["grounded"] is True
+        assert data["grounded"] is True, data
         assert data["status"] == "VERIFIED"
         assert data["reliability_score"] >= 90
 
