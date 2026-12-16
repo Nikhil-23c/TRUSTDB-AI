@@ -76,7 +76,7 @@ document.getElementById("run").onclick=async()=>{
   document.getElementById("note").textContent=data.interpretation;
   document.getElementById("cases").innerHTML=data.results.map(x=>'<div class="case"><div class="casehead"><b>'+escapeHtml(x.id)+'</b><span class="pill '+(x.correct?'pass':'fail')+'">'+(x.correct?'CORRECT':'MISCLASSIFIED')+'</span></div><p>Expected: '+(x.expected_hallucination?'Hallucination':'Grounded')+' · Predicted: '+(x.predicted_hallucination?'Hallucination':'Grounded')+' · '+escapeHtml(x.status||'')+' · '+x.latency_ms+' ms</p><p>'+escapeHtml(x.reason||'')+'</p></div>').join("");
   statusEl.textContent="Evaluation complete. "+data.sample_size+" cases processed.";
- }catch(e){statusEl.textContent="Error: "+e.message}else{btn.disabled=false}
+ }catch(e){statusEl.textContent="Error: "+e.message}finally{btn.disabled=false}
 };
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 </script>
