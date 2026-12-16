@@ -139,6 +139,18 @@ class AnswerVerifier:
             except Exception:
                 pass  # Keep deterministic results on semantic failure
 
+        # Recompute risk after the optional semantic auditor has had a chance to
+        # lower the reliability score. Previously this value could be stale.
+        hallucination_risk_pct = max(0, min(100, 100 - score))
+        if hallucination_risk_pct <= 10:
+            hallucination_risk_level = "MINIMAL"
+        elif hallucination_risk_pct <= 35:
+            hallucination_risk_level = "LOW"
+        elif hallucination_risk_pct <= 65:
+            hallucination_risk_level = "ELEVATED"
+        else:
+            hallucination_risk_level = "CRITICAL"
+
         exec_time = round((time.perf_counter() - start_time) * 1000, 2)
 
         return {
@@ -234,13 +246,15 @@ class AnswerVerifier:
                 })
                 continue
 
-            # 5. Otherwise claim is grounded
+            # 5. Passing coarse checks is not proof that the sentence is entailed.
+            # Keep the claim explicitly unverified until claim-to-column/value
+            # attribution is implemented; this avoids false assurance in the UI.
             claims.append({
                 "claim": s,
-                "category": "Database Evidence",
-                "status": "GROUNDED",
-                "flag": "Verified against raw SQL rows",
-                "confidence": 98
+                "category": "Insufficient Claim-Level Evidence",
+                "status": "UNVERIFIED",
+                "flag": "No direct subject-attribute-value evidence link was established for this claim.",
+                "confidence": 50
             })
 
         return claims
