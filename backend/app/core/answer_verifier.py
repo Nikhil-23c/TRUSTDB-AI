@@ -325,7 +325,7 @@ class AnswerVerifier:
 
         # Keep distinct entity mentions; duplicated aliases in one row are harmless.
         entity_hits.sort(key=lambda item: item[0])
-        numeric_pattern = r'(?<![A-Za-z_])[-+]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)%?'
+        numeric_pattern = r'(?<![A-Za-z_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?'
         number_hits = [
             (m.start(), m.end(), float(m.group(0).rstrip("%")))
             for m in re.finditer(numeric_pattern, sentence)
