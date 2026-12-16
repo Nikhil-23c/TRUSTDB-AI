@@ -205,7 +205,7 @@ async def process_question(req: QueryRequest):
                 step_id=3,
                 name="SQL Security Verified",
                 status="SAFE",
-                description="Verified 100% read-only, no injection chaining, limit clamped."
+                description="Passed application-level SQL checks; enforce read-only access with database credentials and permissions as an additional security boundary."
             ),
             TrustPipelineStep(
                 step_id=4,
