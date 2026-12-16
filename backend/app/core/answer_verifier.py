@@ -202,7 +202,8 @@ class AnswerVerifier:
         unsupported = claim_res.get("unsupported_claims", [])
 
         for s in sentences:
-            s_low = s.lower()
+            clean_sentence = re.sub(r'[*_]', '', s)
+            s_low = clean_sentence.lower()
 
             # 1. Type 1: Check for row count claims (e.g. "Found 7 records", "7 matching records")
             rc_match = re.search(r'\b(?:found|returned|retrieved|showing|total\s+of)?\s*(\d+)\s*(?:matching\s+|total\s+)?(?:records?|rows?|students?|results?|items?|tutors?|faculty|doctors?|orders?|customers?|products?|entries|courses?|departments?)\b', s_low)
@@ -295,13 +296,15 @@ class AnswerVerifier:
         columns: List[str]
     ) -> Dict[str, Any]:
         """
-        Conservative subject-to-value check. Every numeric mention must be
-        nearest to a recognised entity from exactly one result row, and that
-        value must occur in that same row. This is a heuristic, not full NLI.
+        Conservative subject-to-row check. Numeric mentions must map to the
+        nearest named entity and occur in that same row. For non-numeric claims,
+        require multiple row-specific text values from distinct columns.
+        This remains a heuristic, not full semantic entailment.
         """
         if not rows:
             return {"passed": False, "details": "No database rows are available as evidence."}
 
+        clean_sentence = re.sub(r'[*_]', '', sentence)
         entity_columns = [
             c for c in columns
             if any(k in c.lower() for k in ("name", "student", "doctor", "product", "customer", "tutor", "department", "dept"))
@@ -318,21 +321,20 @@ class AnswerVerifier:
 
         entity_hits = []
         for entity, row_index in entities:
-            for match in re.finditer(re.escape(entity), sentence, flags=re.IGNORECASE):
+            for match in re.finditer(re.escape(entity), clean_sentence, flags=re.IGNORECASE):
                 entity_hits.append((match.start(), match.end(), entity, row_index))
 
         if not entity_hits:
             return {"passed": False, "details": "No database entity could be linked to this claim."}
 
-        # Keep distinct entity mentions; duplicated aliases in one row are harmless.
         entity_hits.sort(key=lambda item: item[0])
+        # Ignore a leading ordered-list index (e.g. '1. Arun (9.85)').
+        numeric_sentence = re.sub(r'^\s*\d+[.)]\s*', '', clean_sentence)
         numeric_pattern = r'(?<![A-Za-z_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?'
         number_hits = [
             (m.start(), m.end(), float(m.group(0).rstrip("%")))
-            for m in re.finditer(numeric_pattern, sentence)
+            for m in re.finditer(numeric_pattern, numeric_sentence)
         ]
-        if not number_hits:
-            return {"passed": False, "details": "The claim has no row-specific numeric evidence; semantic review is required."}
 
         row_values = []
         for row in rows:
@@ -345,28 +347,54 @@ class AnswerVerifier:
                         values.add(float(number))
             row_values.append(values)
 
-        used_numbers = set()
-        for start, end, entity, row_index in entity_hits:
-            nearest = min(number_hits, key=lambda item: min(abs(item[0] - end), abs(start - item[1])))
-            number_value = nearest[2]
-            if number_value not in row_values[row_index] and not any(
-                abs(number_value - value) < 0.01 for value in row_values[row_index]
-            ):
+        if number_hits:
+            used_numbers = set()
+            for start, end, entity, row_index in entity_hits:
+                nearest = min(number_hits, key=lambda item: min(abs(item[0] - end), abs(start - item[1])))
+                number_value = nearest[2]
+                if not any(abs(number_value - value) < 0.01 for value in row_values[row_index]):
+                    return {
+                        "passed": False,
+                        "details": f"Value {number_value:g} is not present in the same database row as '{entity}'."
+                    }
+                used_numbers.add((nearest[0], nearest[1]))
+
+            if len(used_numbers) != len(number_hits):
                 return {
                     "passed": False,
-                    "details": f"Value {number_value:g} is not present in the same database row as '{entity}'."
+                    "details": "At least one numeric assertion could not be attributed to a named database entity."
                 }
-            used_numbers.add((nearest[0], nearest[1]))
-
-        if len(used_numbers) != len(number_hits):
             return {
-                "passed": False,
-                "details": "At least one numeric assertion could not be attributed to a named database entity."
+                "passed": True,
+                "details": "Each numeric assertion is linked to the nearest named entity's database row."
             }
 
+        # Non-numeric statements can be grounded when they reproduce multiple
+        # distinct text fields from the same row (e.g. tutor + section).
+        row_text_hits: Dict[int, set] = {}
+        for row_index, row in enumerate(rows):
+            matched_columns = set()
+            for column, value in row.items():
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                clean_value = value.strip()
+                if len(clean_value) > 1:
+                    if re.search(r'(?<!\w)' + re.escape(clean_value) + r'(?!\w)', clean_sentence, re.IGNORECASE):
+                        matched_columns.add(column)
+                elif column.lower() in {"section", "grade", "class_code"}:
+                    if re.search(r'\b' + re.escape(column.replace("_", " ")) + r'\s+' + re.escape(clean_value) + r'\b', clean_sentence, re.IGNORECASE):
+                        matched_columns.add(column)
+            if len(matched_columns) >= 2 and any(c in matched_columns for c in entity_columns):
+                row_text_hits[row_index] = matched_columns
+
+        if len(row_text_hits) == 1:
+            return {
+                "passed": True,
+                "details": "Multiple text attributes in the claim match the same database row."
+            }
         return {
-            "passed": True,
-            "details": "Each numeric assertion is linked to the nearest named entity's database row."
+            "passed": False,
+            "details": "The non-numeric claim does not contain enough row-specific evidence; semantic review is required."
         }
 
     @staticmethod
