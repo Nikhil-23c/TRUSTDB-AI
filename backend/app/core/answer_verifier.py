@@ -92,7 +92,8 @@ class AnswerVerifier:
         )
 
         claims_breakdown = AnswerVerifier._generate_claims_breakdown(
-            clean_answer, numeric_res, entity_res, claim_res, aggregate_res, row_count
+            clean_answer, numeric_res, entity_res, claim_res, aggregate_res, row_count,
+            rows=rows, columns=columns
         )
 
         # If a sentence cannot be tied to evidence at claim level, do not label
@@ -187,7 +188,9 @@ class AnswerVerifier:
         entity_res: Dict[str, Any],
         claim_res: Dict[str, Any],
         aggregate_res: Dict[str, Any],
-        row_count: int = 0
+        row_count: int = 0,
+        rows: Optional[List[Dict[str, Any]]] = None,
+        columns: Optional[List[str]] = None
     ) -> List[Dict[str, Any]]:
         """Generates token-level claim classification for UI visualization."""
         claims = []
@@ -260,18 +263,110 @@ class AnswerVerifier:
                 })
                 continue
 
-            # 5. Passing coarse checks is not proof that the sentence is entailed.
-            # Keep the claim explicitly unverified until claim-to-column/value
-            # attribution is implemented; this avoids false assurance in the UI.
-            claims.append({
-                "claim": s,
-                "category": "Insufficient Claim-Level Evidence",
-                "status": "UNVERIFIED",
-                "flag": "No direct subject-attribute-value evidence link was established for this claim.",
-                "confidence": 50
-            })
+            # 5. Attribute each numeric assertion to the row for the named entity.
+            # A value existing somewhere in the result set is not sufficient.
+            attribution = AnswerVerifier._check_claim_row_attribution(
+                s, rows or [], columns or []
+            )
+            if attribution["passed"]:
+                claims.append({
+                    "claim": s,
+                    "category": "Subject-Value Attribution",
+                    "status": "GROUNDED",
+                    "flag": attribution["details"],
+                    "confidence": 90
+                })
+            else:
+                claims.append({
+                    "claim": s,
+                    "category": "Insufficient Claim-Level Evidence",
+                    "status": "UNVERIFIED",
+                    "flag": attribution["details"],
+                    "confidence": 50
+                })
 
         return claims
+
+    @staticmethod
+    def _check_claim_row_attribution(
+        sentence: str,
+        rows: List[Dict[str, Any]],
+        columns: List[str]
+    ) -> Dict[str, Any]:
+        """
+        Conservative subject-to-value check. Every numeric mention must be
+        nearest to a recognised entity from exactly one result row, and that
+        value must occur in that same row. This is a heuristic, not full NLI.
+        """
+        if not rows:
+            return {"passed": False, "details": "No database rows are available as evidence."}
+
+        entity_columns = [
+            c for c in columns
+            if any(k in c.lower() for k in ("name", "student", "doctor", "product", "customer", "tutor", "department", "dept"))
+        ]
+        if not entity_columns:
+            return {"passed": False, "details": "No recognised entity column is available for claim attribution."}
+
+        entities = []
+        for row_index, row in enumerate(rows):
+            for column in entity_columns:
+                value = row.get(column)
+                if isinstance(value, str) and len(value.strip()) > 1:
+                    entities.append((value.strip(), row_index))
+
+        entity_hits = []
+        for entity, row_index in entities:
+            for match in re.finditer(re.escape(entity), sentence, flags=re.IGNORECASE):
+                entity_hits.append((match.start(), match.end(), entity, row_index))
+
+        if not entity_hits:
+            return {"passed": False, "details": "No database entity could be linked to this claim."}
+
+        # Keep distinct entity mentions; duplicated aliases in one row are harmless.
+        entity_hits.sort(key=lambda item: item[0])
+        numeric_pattern = r'(?<![A-Za-z_])[-+]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)%?'
+        number_hits = [
+            (m.start(), m.end(), float(m.group(0).rstrip("%")))
+            for m in re.finditer(numeric_pattern, sentence)
+        ]
+        if not number_hits:
+            return {"passed": False, "details": "The claim has no row-specific numeric evidence; semantic review is required."}
+
+        row_values = []
+        for row in rows:
+            values = set()
+            for value in row.values():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    values.add(float(value))
+                elif isinstance(value, str):
+                    for number in AnswerVerifier._extract_numbers(value):
+                        values.add(float(number))
+            row_values.append(values)
+
+        used_numbers = set()
+        for start, end, entity, row_index in entity_hits:
+            nearest = min(number_hits, key=lambda item: min(abs(item[0] - end), abs(start - item[1])))
+            number_value = nearest[2]
+            if number_value not in row_values[row_index] and not any(
+                abs(number_value - value) < 0.01 for value in row_values[row_index]
+            ):
+                return {
+                    "passed": False,
+                    "details": f"Value {number_value:g} is not present in the same database row as '{entity}'."
+                }
+            used_numbers.add((nearest[0], nearest[1]))
+
+        if len(used_numbers) != len(number_hits):
+            return {
+                "passed": False,
+                "details": "At least one numeric assertion could not be attributed to a named database entity."
+            }
+
+        return {
+            "passed": True,
+            "details": "Each numeric assertion is linked to the nearest named entity's database row."
+        }
 
     @staticmethod
     def _check_empty_result(rows: List[Dict[str, Any]], row_count: int, answer: str) -> Tuple[bool, int, str]:
