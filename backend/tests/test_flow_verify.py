@@ -33,7 +33,7 @@ async def test_live_query_flow():
             assert len(data["rows"]) == expected_row_count
             
             # 4. Verification matches
-            assert data["verification"]["status"] == "VERIFIED"
+            assert data["verification"]["status"] == "VERIFIED", data["verification"]
             assert data["verification"]["reliability_score"] >= min_reliability
             assert len(data["verification"]["reason"]) > 0
             

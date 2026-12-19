@@ -255,7 +255,7 @@ async def test_api_dedicated_verify_endpoint():
         })
         assert res.status_code == 200
         data = res.json()
-        assert data["grounded"] is True
+        assert data["grounded"] is True, data
         assert data["status"] == "VERIFIED"
         assert data["reliability_score"] >= 90
 
@@ -330,3 +330,71 @@ async def test_row_count_claim_valid_and_mismatch():
     assert res_mismatch["status"] in ["UNVERIFIED", "NEEDS REVIEW"]
     assert "Answer claims 12 records but the database returned 3" in res_mismatch["reason"]
 
+
+
+def test_subject_value_swap_is_detected_even_when_value_exists_in_other_row():
+    """A value belonging to Arun must not be attributed to Divya."""
+    rows = [
+        {"name": "Arun", "attendance_percentage": 96.0},
+        {"name": "Divya", "attendance_percentage": 84.0},
+    ]
+    columns = ["name", "attendance_percentage"]
+
+    correct = AnswerVerifier.verify_answer(
+        user_query="Show student attendance",
+        sql_query="SELECT name, attendance_percentage FROM attendance",
+        columns=columns,
+        rows=rows,
+        row_count=2,
+        generated_answer="Arun has 96% attendance.",
+    )
+    swapped = AnswerVerifier.verify_answer(
+        user_query="Show student attendance",
+        sql_query="SELECT name, attendance_percentage FROM attendance",
+        columns=columns,
+        rows=rows,
+        row_count=2,
+        generated_answer="Divya has 96% attendance.",
+    )
+
+    assert correct["grounded"] is True
+    assert swapped["grounded"] is False
+    assert any(
+        claim["category"] == "Insufficient Claim-Level Evidence"
+        for claim in swapped["claims_breakdown"]
+    )
+
+
+@pytest.mark.anyio
+async def test_labeled_benchmark_evaluation_endpoint():
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        response = await ac.post("/api/hallucination/evaluate", json={
+            "cases": [
+                {
+                    "id": "correct",
+                    "question": "What is Arun's attendance?",
+                    "sql": "SELECT name, attendance_percentage FROM attendance",
+                    "columns": ["name", "attendance_percentage"],
+                    "rows": [{"name": "Arun", "attendance_percentage": 96}],
+                    "answer": "Arun has 96% attendance.",
+                    "expected_hallucination": False
+                },
+                {
+                    "id": "wrong-value",
+                    "question": "What is Arun's attendance?",
+                    "sql": "SELECT name, attendance_percentage FROM attendance",
+                    "columns": ["name", "attendance_percentage"],
+                    "rows": [{"name": "Arun", "attendance_percentage": 96}],
+                    "answer": "Arun has 42% attendance.",
+                    "expected_hallucination": True
+                }
+            ]
+        })
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["sample_size"] == 2
+    assert "confusion_matrix" in data
+    assert "precision" in data["metrics"]
+    assert "median_latency_ms" in data["metrics"]

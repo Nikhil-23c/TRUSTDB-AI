@@ -10,7 +10,7 @@ import sqlite3
 import csv
 from typing import Dict, Any, List, Optional
 from pathlib import Path
-from sqlalchemy import create_engine, text, inspect
+from sqlalchemy import create_engine, text, inspect, event
 from app.config import SAMPLE_DATA_DIR, UPLOAD_DIR
 
 class DatabaseManager:
@@ -283,7 +283,17 @@ class DatabaseManager:
         if db_id not in self.databases:
             raise ValueError(f"Database '{db_id}' not found.")
         db_info = self.databases[db_id]
-        return create_engine(db_info["uri"])
+        engine = create_engine(db_info["uri"])
+        if engine.dialect.name == "sqlite":
+            # SQLite query_only is enforced by the database engine itself, not
+            # merely by SQL text inspection. It applies to every pooled
+            # connection created by this SQLAlchemy engine.
+            @event.listens_for(engine, "connect")
+            def _enable_sqlite_query_only(dbapi_connection, connection_record):
+                cursor = dbapi_connection.cursor()
+                cursor.execute("PRAGMA query_only = ON")
+                cursor.close()
+        return engine
 
     def introspect_schema(self, db_id: str) -> Dict[str, Any]:
         """

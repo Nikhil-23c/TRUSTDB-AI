@@ -97,8 +97,23 @@ class AnswerVerifier:
         )
 
         claims_breakdown = AnswerVerifier._generate_claims_breakdown(
-            clean_answer, numeric_res, entity_res, claim_res, aggregate_res, row_count, alignment_res
+            clean_answer, numeric_res, entity_res, claim_res, aggregate_res, row_count,
+            alignment_res=alignment_res, rows=rows, columns=columns
         )
+
+        # If a sentence cannot be tied to evidence at claim level, do not label
+        # the whole answer VERIFIED merely because coarse checks found no mismatch.
+        has_unverified_claim = any(
+            claim.get("status") == "UNVERIFIED" for claim in claims_breakdown
+        )
+        if has_unverified_claim and is_grounded:
+            is_grounded = False
+            score = min(score, 75)
+            status = AnswerVerifier._score_to_status(score)
+            reason = (
+                "Some claims lack a direct evidence link; human review is required. "
+                + reason
+            )
 
         hallucination_risk_pct = max(0, min(100, 100 - score))
         if hallucination_risk_pct <= 10:
@@ -121,7 +136,7 @@ class AnswerVerifier:
         }
 
         # 7. Semantic LLM Verification (Slow Path for ambiguous / needs review cases when LLM is active)
-        if (score < 80 or not is_grounded) and provider in ["gemini", "openai"] and api_key:
+        if (score < 80 or not is_grounded) and provider == "gemini" and api_key:
             try:
                 semantic_res = AnswerVerifier._semantic_verify_llm(
                     user_query=user_query,
@@ -144,6 +159,18 @@ class AnswerVerifier:
                     checks_payload["layer_used"] = "hybrid_semantic_verified"
             except Exception:
                 pass  # Keep deterministic results on semantic failure
+
+        # Recompute risk after the optional semantic auditor has had a chance to
+        # lower the reliability score. Previously this value could be stale.
+        hallucination_risk_pct = max(0, min(100, 100 - score))
+        if hallucination_risk_pct <= 10:
+            hallucination_risk_level = "MINIMAL"
+        elif hallucination_risk_pct <= 35:
+            hallucination_risk_level = "LOW"
+        elif hallucination_risk_pct <= 65:
+            hallucination_risk_level = "ELEVATED"
+        else:
+            hallucination_risk_level = "CRITICAL"
 
         exec_time = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -168,7 +195,9 @@ class AnswerVerifier:
         claim_res: Dict[str, Any],
         aggregate_res: Dict[str, Any],
         row_count: int = 0,
-        alignment_res: Optional[Dict[str, Any]] = None
+        alignment_res: Optional[Dict[str, Any]] = None,
+        rows: Optional[List[Dict[str, Any]]] = None,
+        columns: Optional[List[str]] = None
     ) -> List[Dict[str, Any]]:
         """Generates sentence-level claim classification for UI visualization."""
         claims = []
@@ -181,17 +210,33 @@ class AnswerVerifier:
                 "flag": alignment_res.get("details", f"Attribute '{missing_attr}' was not found in database columns"),
                 "confidence": 20
             })
-        # Protect honorifics/abbreviations and decimal numbers before sentence splitting
-        protected = re.sub(r'\b(Dr|Mr|Mrs|Ms|Prof)\.', r'\1_DOT_', answer)
-        protected = re.sub(r'(\d)\.(\d)', r'\1_DECIMAL_\2', protected)
-        sentences = [s.strip().replace('_DOT_', '.').replace('_DECIMAL_', '.') for s in re.split(r'[.\n]+', protected) if s.strip()]
+        # Remove list ordinals before splitting so "1. Arun" does not become a
+        # standalone numeric claim; preserve decimal values such as 9.85.
+        answer_for_claims = re.sub(r'(?m)^\s*\d+[.)]\s*', '', answer)
+        # Protect common honorifics (Mrs., Mr., Dr.) from being treated as sentence ends.
+        answer_for_claims = re.sub(
+            r'\b(Mrs|Mr|Ms|Dr|Prof)\.',
+            r'\1<PERIOD>',
+            answer_for_claims,
+            flags=re.IGNORECASE
+        )
+        sentences = [
+            s.strip().replace("<PERIOD>", ".")
+            for s in re.split(r'(?<=[!?])\s+|(?<=\.)\s+|\n+', answer_for_claims)
+            if s.strip()
+        ]
         
         unmatched_nums = set(numeric_res.get("unmatched_numbers", []))
         unmatched_ents = [e.lower() for e in entity_res.get("unmatched_entities", [])]
         unsupported = claim_res.get("unsupported_claims", [])
 
         for s in sentences:
-            s_low = s.lower()
+            clean_sentence = re.sub(r'[*_]', '', s)
+            s_low = clean_sentence.lower()
+
+            # Skip pure lead-in header lines (e.g. "Here are the top products:")
+            if clean_sentence.strip().endswith(":") and not AnswerVerifier._extract_numbers(clean_sentence):
+                continue
 
             # 1. Type 1: Check for row count claims (e.g. "Found 7 records", "7 matching records")
             rc_match = re.search(r'\b(?:found|returned|retrieved|showing|total\s+of)?\s*(\d+)\s*(?:matching\s+|total\s+)?(?:records?|rows?|students?|results?|items?|tutors?|faculty|doctors?|orders?|customers?|products?|entries|courses?|departments?)\b', s_low)
@@ -253,16 +298,183 @@ class AnswerVerifier:
                 })
                 continue
 
-            # 5. Otherwise claim is grounded
-            claims.append({
-                "claim": s,
-                "category": "Database Evidence",
-                "status": "GROUNDED",
-                "flag": "Verified against raw SQL rows",
-                "confidence": 98
-            })
+            # 5. Attribute each numeric assertion to the row for the named entity.
+            # A value existing somewhere in the result set is not sufficient.
+            attribution = AnswerVerifier._check_claim_row_attribution(
+                s, rows or [], columns or []
+            )
+            if attribution["passed"]:
+                claims.append({
+                    "claim": s,
+                    "category": "Subject-Value Attribution",
+                    "status": "GROUNDED",
+                    "flag": attribution["details"],
+                    "confidence": 90
+                })
+            else:
+                claims.append({
+                    "claim": s,
+                    "category": "Insufficient Claim-Level Evidence",
+                    "status": "UNVERIFIED",
+                    "flag": attribution["details"],
+                    "confidence": 50
+                })
 
         return claims
+
+    @staticmethod
+    def _check_claim_row_attribution(
+        sentence: str,
+        rows: List[Dict[str, Any]],
+        columns: List[str]
+    ) -> Dict[str, Any]:
+        """
+        Conservative subject-to-row check. Numeric mentions must map to the
+        nearest named entity and occur in that same row. For non-numeric claims,
+        require multiple row-specific text values from distinct columns.
+        This remains a heuristic, not full semantic entailment.
+        """
+        if not rows:
+            return {"passed": False, "details": "No database rows are available as evidence."}
+
+        clean_sentence = re.sub(r'[*_]', '', sentence)
+        entity_columns = [
+            c for c in columns
+            if any(k in c.lower() for k in ("name", "student", "doctor", "product", "customer", "tutor", "faculty", "section", "department", "dept"))
+        ]
+        if not entity_columns:
+            return {"passed": False, "details": "No recognised entity column is available for claim attribution."}
+
+        entities = []
+        for row_index, row in enumerate(rows):
+            for column in entity_columns:
+                value = row.get(column)
+                if isinstance(value, str) and value.strip():
+                    val_clean = value.strip()
+                    if len(val_clean) > 1:
+                        entities.append((val_clean, row_index))
+                    elif column.lower() in {"section", "grade", "class_code"}:
+                        entities.append((f"{column.replace('_', ' ')} {val_clean}", row_index))
+
+        # Ignore a leading ordered-list index (e.g. '1. Arun (9.85)') and
+        # remove commas inside formatted numbers (e.g. '2,49,900' -> '249900')
+        # before locating both entities and numeric mentions so their offsets align.
+        numeric_sentence = re.sub(r'^\s*\d+[.)]\s*', '', clean_sentence)
+        numeric_sentence = re.sub(r'(?<=\d),(?=\d)', '', numeric_sentence)
+        entity_hits = []
+        for entity, row_index in entities:
+            for match in re.finditer(re.escape(entity), numeric_sentence, flags=re.IGNORECASE):
+                entity_hits.append((match.start(), match.end(), entity, row_index))
+
+        if not entity_hits:
+            return {"passed": False, "details": "No database entity could be linked to this claim."}
+
+        entity_hits.sort(key=lambda item: item[0])
+        numeric_pattern = r'(?<![A-Za-z0-9_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?(?![A-Za-z0-9_])'
+        number_hits = [
+            (m.start(), m.end(), float(m.group(0).rstrip("%")))
+            for m in re.finditer(numeric_pattern, numeric_sentence)
+        ]
+
+        row_values = []
+        for row in rows:
+            values = set()
+            for value in row.values():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    values.add(float(value))
+                elif isinstance(value, str):
+                    for number in AnswerVerifier._extract_numbers(value):
+                        values.add(float(number))
+            row_values.append(values)
+
+        if number_hits:
+            # Split coordinated clauses before attribution. Pure character
+            # proximity is unsafe: in "Arun 9.85 and Divya 9.62", 9.85 is
+            # physically closer to the following name but belongs to Arun.
+            clauses = re.split(
+                r'\s+\b(?:and|while|whereas|but)\b\s+',
+                numeric_sentence,
+                flags=re.IGNORECASE
+            )
+            attributed_numbers = 0
+            for clause in clauses:
+                clause_entities = []
+                for entity, row_index in entities:
+                    if re.search(re.escape(entity), clause, flags=re.IGNORECASE):
+                        clause_entities.append((entity, row_index))
+                clause_numbers = [
+                    float(m.group(0).rstrip("%"))
+                    for m in re.finditer(numeric_pattern, clause)
+                ]
+                if not clause_numbers:
+                    if clause_entities:
+                        return {
+                            "passed": False,
+                            "details": "A named entity appears in a claim clause without a numeric value to verify."
+                        }
+                    continue
+                clause_rows = {row_index for _, row_index in clause_entities}
+                if len(clause_rows) > 1:
+                    # Multiple entities mentioned (e.g. customer name + shared branch name):
+                    # intersect the candidate row sets per distinct entity string.
+                    rows_by_ent: Dict[str, set] = {}
+                    for ent, ridx in clause_entities:
+                        rows_by_ent.setdefault(ent.lower(), set()).add(ridx)
+                    common_rows = set.intersection(*rows_by_ent.values()) if rows_by_ent else set()
+                    if len(common_rows) == 1:
+                        clause_rows = common_rows
+                if len(clause_rows) != 1:
+                    return {
+                        "passed": False,
+                        "details": "A numeric claim clause does not identify exactly one database entity."
+                    }
+                row_index = next(iter(clause_rows))
+                entity = clause_entities[0][0]
+                for number_value in clause_numbers:
+                    if not any(abs(number_value - value) < 0.01 for value in row_values[row_index]):
+                        return {
+                            "passed": False,
+                            "details": f"Value {number_value:g} is not present in the same database row as '{entity}'."
+                        }
+                    attributed_numbers += 1
+
+            if attributed_numbers != len(number_hits):
+                return {
+                    "passed": False,
+                    "details": "At least one numeric assertion could not be attributed to a named database entity."
+                }
+            return {
+                "passed": True,
+                "details": "Each numeric assertion is linked to the database row named in its claim clause."
+            }
+
+        # Non-numeric statements can be grounded when they reproduce multiple
+        # distinct text fields from the same row (e.g. tutor + section).
+        row_text_hits: Dict[int, set] = {}
+        for row_index, row in enumerate(rows):
+            matched_columns = set()
+            for column, value in row.items():
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                clean_value = value.strip()
+                if len(clean_value) > 1:
+                    if re.search(r'(?<!\w)' + re.escape(clean_value) + r'(?!\w)', clean_sentence, re.IGNORECASE):
+                        matched_columns.add(column)
+                elif column.lower() in {"section", "grade", "class_code"}:
+                    if re.search(r'\b' + re.escape(column.replace("_", " ")) + r'\s+' + re.escape(clean_value) + r'\b', clean_sentence, re.IGNORECASE):
+                        matched_columns.add(column)
+            if len(matched_columns) >= 2 and any(c in matched_columns for c in entity_columns):
+                row_text_hits[row_index] = matched_columns
+
+        if len(row_text_hits) == 1:
+            return {
+                "passed": True,
+                "details": "Multiple text attributes in the claim match the same database row."
+            }
+        return {
+            "passed": False,
+            "details": "The non-numeric claim does not contain enough row-specific evidence; semantic review is required."
+        }
 
     @staticmethod
     def _check_empty_result(rows: List[Dict[str, Any]], row_count: int, answer: str, user_query: str = "") -> Tuple[bool, int, str]:
