@@ -7,6 +7,22 @@ without requiring external LLM API keys. Works for both built-in databases and c
 import re
 from typing import Dict, Any, Tuple, Optional, List
 
+
+_STARTING_LETTER_RE = re.compile(
+    r'(?:(?:first|starting|beginning)\s+letter(?:\s+(?:is|with|as|of))?|start(?:s|ing)?\s+with|begin(?:s|ning)?\s+with)\s+([a-zA-Z])\b'
+)
+
+
+def _strip_honorifics_sql(col_expr: str) -> str:
+    """SQL expression that strips leading honorific prefixes (Mr/Mrs/Ms/Dr/Prof) before LIKE matching."""
+    base = f"TRIM(LOWER({col_expr}))"
+    # Order longest-first so 'mrs. ' / 'mrs ' match before 'mr. ' / 'mr '
+    branches = " ".join(
+        f"WHEN {base} LIKE '{prefix}%' THEN TRIM(SUBSTR({base}, {len(prefix) + 1}))"
+        for prefix in ("prof. ", "prof ", "mrs. ", "mrs ", "mr. ", "mr ", "ms. ", "ms ", "dr. ", "dr ")
+    )
+    return f"(CASE {branches} ELSE {base} END)"
+
 class OfflineNLEngine:
     @staticmethod
     def analyze_and_generate(user_query: str, schema_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -317,17 +333,18 @@ ORDER BY student_count DESC;"""
                         "sql": f"SELECT {all_cols} FROM sections ORDER BY student_strength DESC LIMIT 1;"
                     }
 
-                letter_match = re.search(r'(?:first\s+letter\s+(?:is|with|as|of)?|start(?:s|ing)?\s+with)\s+([a-zA-Z])\b', q_lower)
+                letter_match = _STARTING_LETTER_RE.search(q_lower)
                 if letter_match:
-                    letter = letter_match.group(1).upper()
+                    letter = letter_match.group(1).lower()
+                    norm_tutor = _strip_honorifics_sql("tutor_name")
                     return {
                         "intent": "Filter Tutors by Initial",
-                        "entities": ["Sections", "Tutors", f"Initial {letter}"],
+                        "entities": ["Sections", "Tutors", f"Initial {letter.upper()}"],
                         "limit": limit or 10,
                         "sort_by": "Section ASC",
                         "sql": f"""SELECT {all_cols} 
 FROM sections 
-WHERE tutor_name LIKE '{letter}%' OR tutor_name LIKE 'Mrs {letter}%' OR tutor_name LIKE 'Mr {letter}%' OR tutor_name LIKE 'Mrs. {letter}%' OR tutor_name LIKE 'Dr {letter}%' 
+WHERE {norm_tutor} LIKE '{letter}%' 
 ORDER BY section ASC;"""
                     }
 
@@ -369,18 +386,19 @@ WHERE f.experience_years {op} {thresh}
 ORDER BY f.experience_years DESC LIMIT {limit or 10};"""
                     }
 
-                starts_with_m = re.search(r'(?:first\s+letter\s+(?:is|with|as|of)?|start(?:s|ing)?\s+with)\s+([a-zA-Z])\b', q_lower)
+                starts_with_m = _STARTING_LETTER_RE.search(q_lower)
                 if starts_with_m:
-                    letter = starts_with_m.group(1).upper()
+                    letter = starts_with_m.group(1).lower()
+                    norm_fname = _strip_honorifics_sql("f.name")
                     return {
                         "intent": "Filter Faculty by Initial",
-                        "entities": ["Faculty", f"Starts with {letter}"],
+                        "entities": ["Faculty", f"Starts with {letter.upper()}"],
                         "limit": limit or 10,
                         "sort_by": "Name ASC",
                         "sql": f"""SELECT f.name, f.designation, d.dept_name, f.salary, f.experience_years 
 FROM faculty f 
 JOIN departments d ON f.dept_id = d.dept_id 
-WHERE f.name LIKE '{letter}%' OR f.name LIKE 'Dr. {letter}%' OR f.name LIKE 'Prof. {letter}%' 
+WHERE {norm_fname} LIKE '{letter}%' 
 ORDER BY f.name ASC LIMIT {limit or 10};"""
                     }
                 order_col = "f.name ASC" if is_alphabetical else "f.salary DESC"
@@ -914,11 +932,12 @@ ORDER BY total_loan_amount DESC;"""
                     where_conditions.append(f'LOWER("{tc}") = \'{val.lower()}\'')
 
         # Text starts with
-        starts_m = re.search(r'start(?:s|ing)?\s+with\s+([a-zA-Z])\b', q_lower)
+        starts_m = _STARTING_LETTER_RE.search(q_lower)
         if starts_m and (name_col or text_cols):
             target_t = name_col if name_col else text_cols[0]
-            letter = starts_m.group(1).upper()
-            where_conditions.append(f'("{target_t}" LIKE \'{letter}%\' OR "{target_t}" LIKE \'%{letter}%\')')
+            letter = starts_m.group(1).lower()
+            norm_t = _strip_honorifics_sql(f'"{target_t}"')
+            where_conditions.append(f"{norm_t} LIKE '{letter}%'")
 
         # Check if user explicitly asked for an attribute ("what is the X of Y" or "who is the X of Y")
         # that does not exist in target_table columns, rather than generating an unrelated blind fallback

@@ -5,6 +5,9 @@ synthesizes grounded answers, verifies answer grounding against actual DB result
 and provides complete verification telemetry and visual trust pipeline.
 """
 
+import hashlib
+import json
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
@@ -14,6 +17,7 @@ from app.core.database_manager import db_manager
 from app.core.summarizer import ResultSummarizer
 from app.core.chart_detector import ChartDetector
 from app.core.answer_verifier import AnswerVerifier
+from app.core.claims import ClaimVerifier, detect_integrity_lints
 from app.api.routes_history import record_audit_log
 from app.config import settings
 
@@ -76,6 +80,10 @@ class QueryResponse(BaseModel):
     security: SecurityDetails
     trust_pipeline: List[TrustPipelineStep]
     verification_latency_ms: float
+    claims: List[Dict[str, Any]] = Field(default_factory=list)
+    integrity_lints: List[str] = Field(default_factory=list)
+    receipt_hash: Optional[str] = None
+    receipt_timestamp: Optional[str] = None
 
 class VerifyRequest(BaseModel):
     question: str
@@ -253,6 +261,37 @@ async def process_question(req: QueryRequest):
             checks=verification_data["checks"]
         )
 
+        db_uri = db_manager.databases[db_id]["uri"]
+        claim_receipts = ClaimVerifier.verify_claims(
+            db_uri=db_uri,
+            sql_query=sanitized_sql,
+            columns=columns,
+            rows=rows,
+            generated_answer=natural_answer,
+            verification_data=verification_data,
+        )
+        integrity_lints = detect_integrity_lints(
+            db_uri=db_uri,
+            sql_query=sanitized_sql,
+            rows=rows,
+            columns=columns,
+        )
+        receipt_timestamp = datetime.now(timezone.utc).isoformat()
+        canonical_receipt = json.dumps(
+            {
+                "question": req.question,
+                "database": db_id,
+                "sql": sanitized_sql,
+                "rows": rows,
+                "claims": claim_receipts,
+                "timestamp": receipt_timestamp,
+            },
+            sort_keys=True,
+            default=str,
+            separators=(",", ":"),
+        )
+        receipt_hash = hashlib.sha256(canonical_receipt.encode("utf-8")).hexdigest()
+
         # Step 7: Build Complete Visual Trust Pipeline
         trust_pipeline = [
             TrustPipelineStep(
@@ -333,7 +372,11 @@ async def process_question(req: QueryRequest):
             verification=verification_obj,
             security=SecurityDetails(),
             trust_pipeline=trust_pipeline,
-            verification_latency_ms=verification_obj.verification_latency_ms
+            verification_latency_ms=verification_obj.verification_latency_ms,
+            claims=claim_receipts,
+            integrity_lints=integrity_lints,
+            receipt_hash=receipt_hash,
+            receipt_timestamp=receipt_timestamp,
         )
 
     except HTTPException:

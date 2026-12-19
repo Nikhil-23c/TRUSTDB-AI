@@ -184,7 +184,7 @@ class ResultSummarizer:
                 items = [f"• Section **{r.get('section', '')}**: **{r.get('tutor_name', '')}**" for r in rows if r.get('tutor_name')]
                 return f"Found **{row_count}** tutor records matching your query:\n\n" + "\n".join(items)
             else:
-                return f"Found **{row_count}** tutor records matching your query. View full structured records in the interactive database table below."
+                return f"Found **{row_count}** tutor records matching your query."
 
         # Case 5: Multi-metric Group Aggregations (e.g., departments with student counts and average CGPA)
         if len(columns) >= 2 and any(isinstance(rows[0].get(c), (int, float)) for c in columns[1:]):
@@ -207,7 +207,7 @@ class ResultSummarizer:
                     summary_items.append(f"• **{label_val}** ({', '.join(m_strs)})")
                 return f"Breakdown across **{label_col.replace('_', ' ').title()}** ({row_count} records returned):\n\n" + "\n".join(summary_items)
             else:
-                return f"Found **{row_count}** records matching your query. View full structured records in the interactive database table below."
+                return f"Found **{row_count}** records matching your query."
 
         # Case 6: General multi-row summary
         name_col = next((c for c in columns if "name" in c.lower()), None)
@@ -215,4 +215,4 @@ class ResultSummarizer:
             items = [f"• **{r[name_col]}**" for r in rows if r.get(name_col)]
             return f"Found **{row_count}** matching records:\n\n" + "\n".join(items)
 
-        return f"Found **{row_count}** records matching your query. Complete structured records are displayed in the interactive database table below."
+        return f"Found **{row_count}** records matching your query."

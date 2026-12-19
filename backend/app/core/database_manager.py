@@ -381,6 +381,8 @@ class DatabaseManager:
 
         try:
             with engine.connect() as conn:
+                if self.databases[db_id].get("type") == "sqlite":
+                    conn.execute(text("PRAGMA query_only = ON"))
                 result = conn.execute(text(sql_query))
                 columns = list(result.keys())
                 rows_raw = result.fetchall()
