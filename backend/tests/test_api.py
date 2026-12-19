@@ -17,11 +17,13 @@ async def test_list_databases():
         res = await ac.get("/api/databases")
         assert res.status_code == 200
         dbs = res.json()
-        assert len(dbs) >= 3
+        assert len(dbs) >= 5
         db_ids = [d["id"] for d in dbs]
         assert "college_records" in db_ids
         assert "ecommerce_store" in db_ids
         assert "healthcare" in db_ids
+        assert "hospital_records" in db_ids
+        assert "banking_finance" in db_ids
 
 @pytest.mark.anyio
 async def test_get_schema():
@@ -98,4 +100,76 @@ async def test_history_endpoints():
         del_res = await ac.delete("/api/history")
         assert del_res.status_code == 200
         assert "cleared" in del_res.json()["message"]
+
+@pytest.mark.anyio
+async def test_ecommerce_customers_alphabetical():
+    """Verify bug fix: 'List all customers in alphabetical order' returns customers table ordered ASC by customer_name."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        res = await ac.post("/api/query", json={
+            "question": "List all customers in alphabetical order",
+            "database_id": "ecommerce_store",
+            "provider": "offline"
+        })
+        assert res.status_code == 200
+        data = res.json()
+        assert data["is_safe"] is True
+        assert data["row_count"] >= 6
+        names = [r["customer_name"] for r in data["rows"]]
+        assert names[0] == "Alice Johnson"
+        assert names == sorted(names)
+        assert data["verification"]["status"] == "VERIFIED"
+
+@pytest.mark.anyio
+async def test_hospital_records_queries():
+    """Verify hospital_records queries return accurate data."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        # Schema test
+        res = await ac.get("/api/databases/hospital_records/schema")
+        assert res.status_code == 200
+        tables = [t["name"] for t in res.json()["tables"]]
+        assert "patients" in tables
+        assert "doctors" in tables
+        assert "treatments" in tables
+        assert "billing" in tables
+
+        # Query test
+        q_res = await ac.post("/api/query", json={
+            "question": "List all patients in alphabetical order",
+            "database_id": "hospital_records",
+            "provider": "offline"
+        })
+        assert q_res.status_code == 200
+        data = q_res.json()
+        names = [r["name"] for r in data["rows"]]
+        assert names == sorted(names)
+        assert data["verification"]["status"] == "VERIFIED"
+
+@pytest.mark.anyio
+async def test_banking_finance_queries():
+    """Verify banking_finance queries return accurate data."""
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        # Schema test
+        res = await ac.get("/api/databases/banking_finance/schema")
+        assert res.status_code == 200
+        tables = [t["name"] for t in res.json()["tables"]]
+        assert "accounts" in tables
+        assert "transactions" in tables
+        assert "loans" in tables
+        assert "branches" in tables
+
+        # Query test
+        q_res = await ac.post("/api/query", json={
+            "question": "What are the top 5 accounts with the highest balance?",
+            "database_id": "banking_finance",
+            "provider": "offline"
+        })
+        assert q_res.status_code == 200
+        data = q_res.json()
+        assert len(data["rows"]) == 5
+        balances = [r["balance"] for r in data["rows"]]
+        assert balances == sorted(balances, reverse=True)
+        assert data["verification"]["status"] == "VERIFIED"
 

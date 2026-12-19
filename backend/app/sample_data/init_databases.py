@@ -96,12 +96,16 @@ def init_college_db():
 
     cursor.execute("""
     CREATE TABLE sections (
-        section_id INTEGER PRIMARY KEY,
-        section TEXT NOT NULL,
+        section TEXT PRIMARY KEY,
         tutor_name TEXT NOT NULL,
         student_strength INTEGER NOT NULL,
         aia_faculty TEXT NOT NULL,
-        dept_name TEXT NOT NULL
+        rdbms_faculty TEXT NOT NULL,
+        adt_faculty TEXT NOT NULL,
+        os_faculty TEXT NOT NULL,
+        java_faculty TEXT NOT NULL,
+        avg_pass_pct REAL NOT NULL,
+        avg_attendance_pct REAL NOT NULL
     );
     """)
 
@@ -117,12 +121,15 @@ def init_college_db():
 
     # Seed Sections
     sections = [
-        (1, 'A', 'Mrs. Raashma', 82, 'Mrs. Raashma', 'Artificial Intelligence and Data Science'),
-        (2, 'B', 'Mrs. Malathi Sundaram', 82, 'Mrs. Malathi Sundaram', 'Artificial Intelligence and Data Science'),
-        (3, 'C', 'Dr. Kavitha Chandran', 80, 'Dr. Kavitha Chandran', 'Computer Science and Engineering'),
-        (4, 'D', 'Dr. Ananya Sharma', 78, 'Dr. Ananya Sharma', 'Artificial Intelligence and Data Science')
+        ('A', 'Mrs RAASHMA', 82, 'Mrs SUBASHREE', 'Mrs RAASHMA', 'Mrs KEERTHANA', 'Mrs RENY', 'Mr BALAJI', 78.0, 87.0),
+        ('B', 'Mrs SANDHYA', 82, 'Mrs SUBASHREE', 'Mrs MADHUMITHA', 'Mr ANAND', 'Mr PRIYANKA', 'Mrs SUSHILA', 66.0, 82.0),
+        ('C', 'Mr SENTHIL KUMAR', 82, 'Mr WAASIM RAJA', 'Mr JOHN', 'Mrs KEERTHANA', 'Mr NIKHIL', 'Mrs STENNI MARTIN', 64.0, 72.0),
+        ('D', 'Mr KUMAR', 83, 'Mrs DHARANYA', 'Mr SENTHIL KUMAR', 'Mr THARUN', 'Mrs MADHUMITHA', 'Mr ARUN KUMAR', 60.0, 86.0),
+        ('E', 'Mrs SUSHILA', 80, 'Mr DILIP KUMAR', 'Mr WAASIM RAJA', 'Mr THARUN', 'Mrs SUSHILA', 'Mrs MALATHI', 60.0, 70.0),
+        ('F', 'Mr PUGALENDHI', 82, 'Mr DILIP KUMAR', 'Mr PUGALENDHI', 'Mrs KEERTHANA', 'Mrs SUJATHA', 'Mrs MADHUMITHA', 62.0, 79.0),
+        ('G', 'Mrs SUJATHA', 81, 'Mrs MANOKARI', 'Mr SENTHIL KUMAR', 'Mr ANAND', 'Mrs STENNI MARTIN', 'Mrs SUJATHA', 89.0, 86.0)
     ]
-    cursor.executemany("INSERT INTO sections VALUES (?, ?, ?, ?, ?, ?)", sections)
+    cursor.executemany("INSERT INTO sections VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", sections)
 
     # Seed Students (top records specifically match PPT: Arun, Divya, Karthik, Meena, Rohit)
     students = [
@@ -254,7 +261,8 @@ def init_ecommerce_db():
         email TEXT NOT NULL,
         city TEXT NOT NULL,
         membership_tier TEXT NOT NULL,
-        join_date TEXT NOT NULL
+        join_date TEXT NOT NULL,
+        total_spent REAL NOT NULL DEFAULT 0.0
     );
     """)
 
@@ -283,58 +291,59 @@ def init_ecommerce_db():
     """)
 
     categories = [
-        (1, 'Laptops & Computers', 'High performance laptops, desktops, and accessories'),
-        (2, 'Smartphones & Tablets', 'Latest 5G smartphones and tablets'),
-        (3, 'Audio & Wearables', 'Noise cancelling headphones, smartwatches, and speakers'),
-        (4, 'Smart Home', 'IoT devices, security cameras, smart lights')
+        (1, 'Laptops', 'High performance 2026 laptops, ultrabooks, and workstations'),
+        (2, 'Smartphones', 'Latest 2026 5G flagship smartphones'),
+        (3, 'Tablets', 'Ultra-thin OLED pro tablets and creative styluses'),
+        (4, 'Audio', 'Noise cancelling headphones and premium acoustics')
     ]
     cursor.executemany("INSERT INTO categories VALUES (?, ?, ?)", categories)
 
     products = [
-        (1, 'MacBook Pro M3', 1, 1999.99, 45, 4.9),
-        (2, 'Dell XPS 15', 1, 1499.99, 30, 4.7),
-        (3, 'ThinkPad X1 Carbon', 1, 1349.50, 25, 4.6),
-        (4, 'iPhone 16 Pro', 2, 1199.00, 80, 4.8),
-        (5, 'Samsung Galaxy S24 Ultra', 2, 1299.99, 65, 4.8),
-        (6, 'Google Pixel 9', 2, 799.00, 50, 4.5),
-        (7, 'Sony WH-1000XM5', 3, 399.99, 120, 4.8),
-        (8, 'Apple AirPods Pro 2', 3, 249.00, 150, 4.7),
-        (9, 'Apple Watch Series 10', 3, 429.00, 75, 4.6),
-        (10, 'Nest Smart Thermostat', 4, 129.99, 90, 4.4)
+        (1, 'MacBook Pro M5 Max (2026)', 1, 249900.0, 25, 4.9),
+        (2, 'Samsung Galaxy S26 Ultra 5G', 2, 139999.0, 45, 4.9),
+        (3, 'iPhone 18 Pro Max (2026)', 2, 159900.0, 35, 4.8),
+        (4, 'Dell XPS 16 OLED (2026)', 1, 189990.0, 20, 4.7),
+        (5, 'Google Pixel 11 Pro XL', 2, 114999.0, 40, 4.8),
+        (6, 'iPhone 18 (2026)', 2, 84900.0, 60, 4.7),
+        (7, 'Xiaomi 16 Ultra 5G', 2, 99999.0, 30, 4.6),
+        (8, 'OnePlus 15 Pro 5G', 2, 74999.0, 55, 4.7),
+        (9, 'Vivo X200 Pro+ (2026)', 2, 89999.0, 38, 4.6),
+        (10, 'iPad Pro M5 OLED', 3, 109900.0, 42, 4.8),
+        (11, 'Sony WH-1000XM6 Headphones', 4, 34990.0, 80, 4.8)
     ]
     cursor.executemany("INSERT INTO products VALUES (?, ?, ?, ?, ?, ?)", products)
 
     customers = [
-        (1, 'Alice Johnson', 'alice@gmail.com', 'New York', 'Platinum', '2023-01-15'),
-        (2, 'Bob Smith', 'bob@yahoo.com', 'San Francisco', 'Gold', '2023-03-22'),
-        (3, 'Charlie Brown', 'charlie@outlook.com', 'Chicago', 'Silver', '2023-06-10'),
-        (4, 'Diana Prince', 'diana@gmail.com', 'Seattle', 'Platinum', '2023-08-05'),
-        (5, 'Evan Wright', 'evan@gmail.com', 'Austin', 'Bronze', '2024-01-12'),
-        (6, 'Fiona Gallagher', 'fiona@gmail.com', 'Boston', 'Gold', '2024-02-18')
+        (1, 'Alice Johnson', 'alice@gmail.com', 'Mumbai', 'Platinum', '2026-01-15', 319880.0),
+        (2, 'Bob Smith', 'bob@yahoo.com', 'Bengaluru', 'Gold', '2026-02-18', 139999.0),
+        (3, 'Charlie Brown', 'charlie@outlook.com', 'Delhi', 'Silver', '2026-03-10', 84900.0),
+        (4, 'Diana Prince', 'diana@gmail.com', 'Hyderabad', 'Platinum', '2026-04-05', 269800.0),
+        (5, 'Evan Wright', 'evan@gmail.com', 'Chennai', 'Bronze', '2026-05-12', 74999.0),
+        (6, 'Fiona Gallagher', 'fiona@gmail.com', 'Pune', 'Gold', '2026-06-18', 189990.0)
     ]
-    cursor.executemany("INSERT INTO customers VALUES (?, ?, ?, ?, ?, ?)", customers)
+    cursor.executemany("INSERT INTO customers VALUES (?, ?, ?, ?, ?, ?, ?)", customers)
 
     orders = [
-        (1001, 1, '2024-05-01', 2399.98, 'Completed', 'Credit Card'),
-        (1002, 2, '2024-05-03', 1299.99, 'Completed', 'PayPal'),
-        (1003, 3, '2024-05-10', 399.99, 'Completed', 'Credit Card'),
-        (1004, 4, '2024-05-12', 3198.99, 'Shipped', 'Credit Card'),
-        (1005, 5, '2024-05-15', 799.00, 'Processing', 'Debit Card'),
-        (1006, 1, '2024-05-20', 429.00, 'Completed', 'Apple Pay'),
-        (1007, 6, '2024-05-22', 1499.99, 'Completed', 'Credit Card')
+        (1001, 1, '2026-09-15', 284890.0, 'Completed', 'Credit Card'),
+        (1002, 2, '2026-09-20', 139999.0, 'Completed', 'UPI'),
+        (1003, 3, '2026-09-28', 84900.0, 'Completed', 'Net Banking'),
+        (1004, 4, '2026-10-01', 269800.0, 'Shipped', 'Credit Card'),
+        (1005, 5, '2026-10-05', 74999.0, 'Processing', 'Debit Card'),
+        (1006, 1, '2026-10-10', 34990.0, 'Completed', 'UPI'),
+        (1007, 6, '2026-10-14', 189990.0, 'Completed', 'Credit Card')
     ]
     cursor.executemany("INSERT INTO orders VALUES (?, ?, ?, ?, ?, ?)", orders)
 
     order_items = [
-        (1, 1001, 1, 1, 1999.99),
-        (2, 1001, 7, 1, 399.99),
-        (3, 1002, 5, 1, 1299.99),
-        (4, 1003, 7, 1, 399.99),
-        (5, 1004, 1, 1, 1999.99),
-        (6, 1004, 4, 1, 1199.00),
-        (7, 1005, 6, 1, 799.00),
-        (8, 1006, 9, 1, 429.00),
-        (9, 1007, 2, 1, 1499.99)
+        (1, 1001, 1, 1, 249900.0),
+        (2, 1001, 11, 1, 34990.0),
+        (3, 1002, 2, 1, 139999.0),
+        (4, 1003, 6, 1, 84900.0),
+        (5, 1004, 3, 1, 159900.0),
+        (6, 1004, 10, 1, 109900.0),
+        (7, 1005, 8, 1, 74999.0),
+        (8, 1006, 11, 1, 34990.0),
+        (9, 1007, 4, 1, 189990.0)
     ]
     cursor.executemany("INSERT INTO order_items (order_id, product_id, quantity, unit_price) VALUES (?, ?, ?, ?)",
                        [(o, p, q, u) for _, o, p, q, u in order_items])
@@ -417,11 +426,11 @@ def init_healthcare_db():
     cursor.executemany("INSERT INTO departments VALUES (?, ?, ?)", departments)
 
     doctors = [
-        (1, 'Dr. Robert Chen', 1, 'Interventional Cardiologist', 150.0, 15),
-        (2, 'Dr. Sarah Jenkins', 2, 'Neurologist', 180.0, 12),
-        (3, 'Dr. Marcus Vance', 3, 'Orthopedic Surgeon', 160.0, 20),
-        (4, 'Dr. Emily Watson', 4, 'Pediatrician', 100.0, 8),
-        (5, 'Dr. Alan Shore', 5, 'General Physician', 80.0, 10)
+        (1, 'Dr. Robert Chen', 1, 'Interventional Cardiologist', 1500.0, 15),
+        (2, 'Dr. Sarah Jenkins', 2, 'Neurologist', 1800.0, 12),
+        (3, 'Dr. Marcus Vance', 3, 'Orthopedic Surgeon', 1600.0, 20),
+        (4, 'Dr. Emily Watson', 4, 'Pediatrician', 1000.0, 8),
+        (5, 'Dr. Alan Shore', 5, 'General Physician', 800.0, 10)
     ]
     cursor.executemany("INSERT INTO doctors VALUES (?, ?, ?, ?, ?, ?)", doctors)
 
@@ -435,22 +444,236 @@ def init_healthcare_db():
     cursor.executemany("INSERT INTO patients VALUES (?, ?, ?, ?, ?, ?, ?)", patients)
 
     appointments = [
-        (1, 1, 1, '2024-05-10', 'Hypertension', 'Completed'),
-        (2, 2, 2, '2024-05-11', 'Migraine', 'Completed'),
-        (3, 3, 3, '2024-05-12', 'Knee Sprain', 'Completed'),
-        (4, 4, 4, '2024-05-15', 'Routine Checkup', 'Completed'),
-        (5, 5, 5, '2024-05-18', 'Viral Fever', 'Completed')
+        (1, 1, 1, '2026-05-10', 'Hypertension', 'Completed'),
+        (2, 2, 2, '2026-05-11', 'Migraine', 'Completed'),
+        (3, 3, 3, '2026-05-12', 'Knee Sprain', 'Completed'),
+        (4, 4, 4, '2026-05-15', 'Routine Checkup', 'Completed'),
+        (5, 5, 5, '2026-05-18', 'Viral Fever', 'Completed')
     ]
     cursor.executemany("INSERT INTO appointments VALUES (?, ?, ?, ?, ?, ?)", appointments)
 
     billings = [
-        (1, 1, 1200.0, 900.0, 'Paid'),
-        (2, 2, 2400.0, 1800.0, 'Paid'),
-        (3, 3, 1500.0, 1000.0, 'Pending'),
-        (4, 4, 300.0, 250.0, 'Paid'),
-        (5, 5, 450.0, 350.0, 'Paid')
+        (1, 1, 12000.0, 9000.0, 'Paid'),
+        (2, 2, 24000.0, 18000.0, 'Paid'),
+        (3, 3, 15000.0, 10000.0, 'Pending'),
+        (4, 4, 3000.0, 2500.0, 'Paid'),
+        (5, 5, 4500.0, 3500.0, 'Paid')
     ]
     cursor.executemany("INSERT INTO billings VALUES (?, ?, ?, ?, ?)", billings)
+
+    conn.commit()
+    conn.close()
+    print(f"Created {db_path}")
+
+def init_hospital_records_db():
+    db_path = os.path.join(BASE_DIR, "hospital_records.db")
+    if os.path.exists(db_path):
+        os.remove(db_path)
+    
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    CREATE TABLE patients (
+        patient_id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        age INTEGER NOT NULL,
+        gender TEXT NOT NULL,
+        blood_group TEXT NOT NULL,
+        city TEXT NOT NULL,
+        admission_status TEXT NOT NULL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE doctors (
+        doctor_id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        department TEXT NOT NULL,
+        specialization TEXT NOT NULL,
+        consultation_fee REAL NOT NULL,
+        experience_years INTEGER NOT NULL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE treatments (
+        treatment_id INTEGER PRIMARY KEY,
+        patient_id INTEGER NOT NULL,
+        doctor_id INTEGER NOT NULL,
+        diagnosis TEXT NOT NULL,
+        procedure_name TEXT NOT NULL,
+        treatment_date TEXT NOT NULL,
+        cost REAL NOT NULL,
+        FOREIGN KEY (patient_id) REFERENCES patients(patient_id),
+        FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id)
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE billing (
+        bill_id INTEGER PRIMARY KEY,
+        treatment_id INTEGER NOT NULL,
+        total_amount REAL NOT NULL,
+        insurance_covered REAL NOT NULL,
+        patient_payable REAL NOT NULL,
+        payment_status TEXT NOT NULL,
+        FOREIGN KEY (treatment_id) REFERENCES treatments(treatment_id)
+    );
+    """)
+
+    patients = [
+        (1, 'Alice Walker', 32, 'Female', 'O+', 'Boston', 'Inpatient'),
+        (2, 'Bob Martinez', 47, 'Male', 'A+', 'Chicago', 'Outpatient'),
+        (3, 'Catherine Zhang', 28, 'Female', 'B-', 'Seattle', 'Outpatient'),
+        (4, 'David Patel', 61, 'Male', 'AB+', 'New York', 'Inpatient'),
+        (5, 'Elena Rostova', 54, 'Female', 'O-', 'Austin', 'Discharged'),
+        (6, 'Franklin Moore', 39, 'Male', 'A-', 'Denver', 'Outpatient'),
+        (7, 'Grace Hopper', 72, 'Female', 'B+', 'San Francisco', 'Inpatient'),
+        (8, 'Henry Cavill', 41, 'Male', 'O+', 'Miami', 'Discharged')
+    ]
+    cursor.executemany("INSERT INTO patients VALUES (?, ?, ?, ?, ?, ?, ?)", patients)
+
+    doctors = [
+        (1, 'Dr. Sarah Connor', 'Cardiology', 'Interventional Cardiologist', 2200.0, 16),
+        (2, 'Dr. Gregory House', 'Diagnostics & Internal Med', 'Infectious Disease Specialist', 2800.0, 22),
+        (3, 'Dr. Meredith Grey', 'General Surgery', 'Chief General Surgeon', 2500.0, 14),
+        (4, 'Dr. Stephen Strange', 'Neurology', 'Neurosurgeon', 3100.0, 18),
+        (5, 'Dr. Allison Cameron', 'Immunology', 'Clinical Immunologist', 1900.0, 9)
+    ]
+    cursor.executemany("INSERT INTO doctors VALUES (?, ?, ?, ?, ?, ?)", doctors)
+
+    treatments = [
+        (101, 1, 1, 'Coronary Artery Disease', 'Cardiac Angioplasty', '2026-04-10', 85000.0),
+        (102, 2, 2, 'Unexplained Pyrexia', 'Diagnostic Lumbar Puncture', '2026-04-12', 12000.0),
+        (103, 3, 5, 'Systemic Lupus', 'Immunosuppressive Infusion', '2026-04-15', 24000.0),
+        (104, 4, 1, 'Severe Aortic Stenosis', 'Transcatheter Valve Replacement', '2026-04-18', 145000.0),
+        (105, 5, 3, 'Acute Cholecystitis', 'Laparoscopic Cholecystectomy', '2026-04-20', 62000.0),
+        (106, 6, 2, 'Lyme Disease', 'Targeted Antibiotic Protocol', '2026-04-22', 8500.0),
+        (107, 7, 4, 'Benign Meningioma', 'Craniotomy Tumor Resection', '2026-04-25', 189000.0),
+        (108, 8, 3, 'Inguinal Hernia', 'Mesh Hernioplasty', '2026-04-28', 41000.0)
+    ]
+    cursor.executemany("INSERT INTO treatments VALUES (?, ?, ?, ?, ?, ?, ?)", treatments)
+
+    billing = [
+        (201, 101, 85000.0, 68000.0, 17000.0, 'Paid'),
+        (202, 102, 12000.0, 9000.0, 3000.0, 'Paid'),
+        (203, 103, 24000.0, 18000.0, 6000.0, 'Pending'),
+        (204, 104, 145000.0, 116000.0, 29000.0, 'Claimed'),
+        (205, 105, 62000.0, 49600.0, 12400.0, 'Paid'),
+        (206, 106, 8500.0, 6500.0, 2000.0, 'Paid'),
+        (207, 107, 189000.0, 151200.0, 37800.0, 'Claimed'),
+        (208, 108, 41000.0, 32000.0, 9000.0, 'Pending')
+    ]
+    cursor.executemany("INSERT INTO billing VALUES (?, ?, ?, ?, ?, ?)", billing)
+
+    conn.commit()
+    conn.close()
+    print(f"Created {db_path}")
+
+def init_banking_finance_db():
+    db_path = os.path.join(BASE_DIR, "banking_finance.db")
+    if os.path.exists(db_path):
+        os.remove(db_path)
+    
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+    CREATE TABLE branches (
+        branch_id INTEGER PRIMARY KEY,
+        branch_name TEXT NOT NULL,
+        city TEXT NOT NULL,
+        state TEXT NOT NULL,
+        manager_name TEXT NOT NULL,
+        total_assets REAL NOT NULL
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE accounts (
+        account_id INTEGER PRIMARY KEY,
+        customer_name TEXT NOT NULL,
+        branch_id INTEGER NOT NULL,
+        account_type TEXT NOT NULL,
+        balance REAL NOT NULL,
+        status TEXT NOT NULL,
+        open_date TEXT NOT NULL,
+        FOREIGN KEY (branch_id) REFERENCES branches(branch_id)
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE transactions (
+        transaction_id INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL,
+        transaction_type TEXT NOT NULL,
+        amount REAL NOT NULL,
+        transaction_date TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE loans (
+        loan_id INTEGER PRIMARY KEY,
+        customer_name TEXT NOT NULL,
+        branch_id INTEGER NOT NULL,
+        loan_type TEXT NOT NULL,
+        loan_amount REAL NOT NULL,
+        interest_rate REAL NOT NULL,
+        duration_months INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        FOREIGN KEY (branch_id) REFERENCES branches(branch_id)
+    );
+    """)
+
+    branches = [
+        (1, 'Downtown Financial Center', 'New York', 'NY', 'Victoria Sterling', 450000000.0),
+        (2, 'Silicon Valley Metro', 'San Francisco', 'CA', 'Marcus Chen', 620000000.0),
+        (3, 'Magnificent Mile Branch', 'Chicago', 'IL', 'Eleanor Vance', 380000000.0),
+        (4, 'Austin Tech Ridge', 'Austin', 'TX', 'Javier Ramos', 290000000.0)
+    ]
+    cursor.executemany("INSERT INTO branches VALUES (?, ?, ?, ?, ?, ?)", branches)
+
+    accounts = [
+        (1001, 'Alexander Hamilton', 1, 'Checking', 145000.50, 'Active', '2021-03-15'),
+        (1002, 'Benjamin Franklin', 1, 'Money Market', 985000.00, 'Active', '2020-07-22'),
+        (1003, 'Ada Lovelace', 2, 'Savings', 1420000.75, 'Active', '2022-01-10'),
+        (1004, 'Grace Hopper', 2, 'Checking', 324000.00, 'Active', '2021-11-05'),
+        (1005, 'Alan Turing', 3, 'Savings', 876000.25, 'Active', '2023-02-18'),
+        (1006, 'Katherine Johnson', 3, 'Certificate of Deposit', 500000.00, 'Active', '2022-09-30'),
+        (1007, 'Nikola Tesla', 4, 'Checking', 123500.00, 'Active', '2023-05-12'),
+        (1008, 'Marie Curie', 4, 'Money Market', 764000.00, 'Active', '2022-08-19')
+    ]
+    cursor.executemany("INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?, ?)", accounts)
+
+    transactions = [
+        (5001, 1001, 'Deposit', 50000.00, '2026-05-01', 'Direct Deposit'),
+        (5002, 1001, 'Withdrawal', 12000.00, '2026-05-02', 'ATM'),
+        (5003, 1002, 'Transfer', 150000.00, '2026-05-03', 'Online Wire'),
+        (5004, 1003, 'Deposit', 250000.00, '2026-05-04', 'Mobile Check'),
+        (5005, 1003, 'Withdrawal', 45000.00, '2026-05-06', 'Branch Counter'),
+        (5006, 1004, 'Deposit', 82000.00, '2026-05-07', 'Direct Deposit'),
+        (5007, 1005, 'Transfer', 30000.00, '2026-05-08', 'ACH Transfer'),
+        (5008, 1006, 'Deposit', 100000.00, '2026-05-09', 'Branch Counter'),
+        (5009, 1007, 'Withdrawal', 8500.00, '2026-05-10', 'ATM'),
+        (5010, 1008, 'Deposit', 125000.00, '2026-05-11', 'Mobile Check'),
+        (5011, 1002, 'Withdrawal', 20000.00, '2026-05-12', 'ATM'),
+        (5012, 1005, 'Deposit', 64000.00, '2026-05-13', 'Direct Deposit')
+    ]
+    cursor.executemany("INSERT INTO transactions VALUES (?, ?, ?, ?, ?, ?)", transactions)
+
+    loans = [
+        (7001, 'Alexander Hamilton', 1, 'Commercial Loan', 4500000.0, 8.75, 60, 'Approved'),
+        (7002, 'Ada Lovelace', 2, 'Home Mortgage', 7500000.0, 8.25, 360, 'Approved'),
+        (7003, 'Alan Turing', 3, 'Auto Loan', 380000.0, 8.49, 48, 'Approved'),
+        (7004, 'Nikola Tesla', 4, 'Commercial Loan', 2200000.0, 9.85, 84, 'Pending'),
+        (7005, 'Marie Curie', 4, 'Personal Loan', 250000.0, 10.50, 36, 'Approved'),
+        (7006, 'Benjamin Franklin', 1, 'Home Mortgage', 5800000.0, 8.15, 240, 'Approved')
+    ]
+    cursor.executemany("INSERT INTO loans VALUES (?, ?, ?, ?, ?, ?, ?, ?)", loans)
 
     conn.commit()
     conn.close()
@@ -461,6 +684,9 @@ def init_all():
     init_college_db()
     init_ecommerce_db()
     init_healthcare_db()
+    init_hospital_records_db()
+    init_banking_finance_db()
 
 if __name__ == "__main__":
     init_all()
+

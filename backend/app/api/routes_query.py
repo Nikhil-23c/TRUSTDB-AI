@@ -5,6 +5,9 @@ synthesizes grounded answers, verifies answer grounding against actual DB result
 and provides complete verification telemetry and visual trust pipeline.
 """
 
+import hashlib
+import json
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any
@@ -14,6 +17,7 @@ from app.core.database_manager import db_manager
 from app.core.summarizer import ResultSummarizer
 from app.core.chart_detector import ChartDetector
 from app.core.answer_verifier import AnswerVerifier
+from app.core.claims import ClaimVerifier, detect_integrity_lints
 from app.api.routes_history import record_audit_log
 from app.config import settings
 
@@ -76,6 +80,10 @@ class QueryResponse(BaseModel):
     security: SecurityDetails
     trust_pipeline: List[TrustPipelineStep]
     verification_latency_ms: float
+    claims: List[Dict[str, Any]] = Field(default_factory=list)
+    integrity_lints: List[str] = Field(default_factory=list)
+    receipt_hash: Optional[str] = None
+    receipt_timestamp: Optional[str] = None
 
 class VerifyRequest(BaseModel):
     question: str
@@ -94,6 +102,8 @@ async def process_question(req: QueryRequest):
         raise HTTPException(status_code=400, detail="Please provide a valid question or SQL query.")
 
     db_id = req.database_id or settings.default_database_id
+    if db_id not in db_manager.databases:
+        raise HTTPException(status_code=404, detail=f"Database '{db_id}' not found.")
 
     try:
         # Step 1 & 2: Natural Language Understanding & SQL Generation
@@ -116,6 +126,70 @@ async def process_question(req: QueryRequest):
             entities = nl_result.get("entities", [])
             sort_by = nl_result.get("sort_by")
             provider_used = nl_result.get("provider_used", "ai_engine")
+
+            # Check if query is unsupported by schema
+            if nl_result.get("unsupported") or not generated_sql:
+                explanation_text = nl_result.get("explanation", f"The question '{req.question}' cannot be answered from the database schema.")
+                verification_obj = VerificationDetails(
+                    status="NEEDS REVIEW",
+                    grounded=False,
+                    reliability_score=35,
+                    hallucination_risk_pct=65,
+                    hallucination_risk_level="ELEVATED",
+                    reason=explanation_text,
+                    evidence=[explanation_text],
+                    claims_breakdown=[{
+                        "claim": req.question,
+                        "category": "Unverified Schema Attribute",
+                        "status": "UNVERIFIED",
+                        "flag": explanation_text,
+                        "confidence": 30
+                    }],
+                    verification_latency_ms=0.5
+                )
+                trust_pipeline = [
+                    TrustPipelineStep(step_id=1, name="Question Analyzed", status="SUCCESS", description=f"Analyzed question: '{req.question}'"),
+                    TrustPipelineStep(step_id=2, name="Schema Matching", status="UNSUPPORTED", description="No matching tables or columns found for this question."),
+                    TrustPipelineStep(step_id=3, name="SQL Security Verified", status="SAFE", description="No query generated."),
+                    TrustPipelineStep(step_id=4, name="Database Executed", status="SKIPPED", description="Execution skipped due to out-of-scope query."),
+                    TrustPipelineStep(step_id=5, name="AI Answer Synthesized", status="SUCCESS", description="Explained schema limitation."),
+                    TrustPipelineStep(step_id=6, name="Hallucination Checked", status="NEEDS REVIEW", description="Score: 45/100 • Question outside schema scope."),
+                    TrustPipelineStep(step_id=7, name="Final Response Delivered", status="FLAGGED", description="Limitation explanation provided.")
+                ]
+                record_audit_log(
+                    question=req.question,
+                    database_id=db_id,
+                    sql="",
+                    status="UNSUPPORTED",
+                    row_count=0,
+                    execution_time_ms=0.0,
+                    provider=provider_used,
+                    verification_status="NEEDS REVIEW",
+                    reliability_score=45,
+                    verification_reason=explanation_text,
+                    verification_latency_ms=0.5
+                )
+                return QueryResponse(
+                    question=req.question,
+                    database_id=db_id,
+                    intent="Unsupported Question",
+                    entities=[],
+                    sort_by=None,
+                    generated_sql="",
+                    sanitized_sql="",
+                    is_safe=True,
+                    columns=[],
+                    rows=[],
+                    row_count=0,
+                    execution_time_ms=0.0,
+                    natural_answer=explanation_text,
+                    chart=None,
+                    provider_used=provider_used,
+                    verification=verification_obj,
+                    security=SecurityDetails(),
+                    trust_pipeline=trust_pipeline,
+                    verification_latency_ms=0.5
+                )
 
         # Step 3: Query Validation & Security Guardrails
         is_safe, sanitized_sql, error_msg = QueryValidator.sanitize_and_validate(
@@ -189,6 +263,37 @@ async def process_question(req: QueryRequest):
             verification_latency_ms=verification_data["verification_latency_ms"],
             checks=verification_data["checks"]
         )
+
+        db_uri = db_manager.databases[db_id]["uri"]
+        claim_receipts = ClaimVerifier.verify_claims(
+            db_uri=db_uri,
+            sql_query=sanitized_sql,
+            columns=columns,
+            rows=rows,
+            generated_answer=natural_answer,
+            verification_data=verification_data,
+        )
+        integrity_lints = detect_integrity_lints(
+            db_uri=db_uri,
+            sql_query=sanitized_sql,
+            rows=rows,
+            columns=columns,
+        )
+        receipt_timestamp = datetime.now(timezone.utc).isoformat()
+        canonical_receipt = json.dumps(
+            {
+                "question": req.question,
+                "database": db_id,
+                "sql": sanitized_sql,
+                "rows": rows,
+                "claims": claim_receipts,
+                "timestamp": receipt_timestamp,
+            },
+            sort_keys=True,
+            default=str,
+            separators=(",", ":"),
+        )
+        receipt_hash = hashlib.sha256(canonical_receipt.encode("utf-8")).hexdigest()
 
         # Step 7: Build Complete Visual Trust Pipeline
         trust_pipeline = [
@@ -270,7 +375,11 @@ async def process_question(req: QueryRequest):
             verification=verification_obj,
             security=SecurityDetails(),
             trust_pipeline=trust_pipeline,
-            verification_latency_ms=verification_obj.verification_latency_ms
+            verification_latency_ms=verification_obj.verification_latency_ms,
+            claims=claim_receipts,
+            integrity_lints=integrity_lints,
+            receipt_hash=receipt_hash,
+            receipt_timestamp=receipt_timestamp,
         )
 
     except HTTPException:
@@ -296,6 +405,8 @@ async def verify_custom_answer(req: VerifyRequest):
     Useful for testing hallucinated claims vs grounded answers.
     """
     db_id = req.database_id or settings.default_database_id
+    if db_id not in db_manager.databases:
+        raise HTTPException(status_code=404, detail=f"Database '{db_id}' not found.")
     
     # Generate or use provided SQL
     if req.sql:

@@ -58,7 +58,8 @@ class NLToSQLEngine:
         if provider == "offline" or (provider in ["gemini", "openai"] and not active_api_key):
             offline_res = OfflineNLEngine.analyze_and_generate(user_query, schema_data)
             offline_res["provider_used"] = "offline_heuristic_engine"
-            offline_res["explanation"] = f"Heuristically resolved query based on schema for: '{user_query}'"
+            if not offline_res.get("explanation"):
+                offline_res["explanation"] = f"Heuristically resolved query based on schema for: '{user_query}'"
             return offline_res
 
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(schema_context=schema_text)

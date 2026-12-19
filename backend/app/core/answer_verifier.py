@@ -35,7 +35,7 @@ class AnswerVerifier:
         clean_answer = (generated_answer or "").strip()
 
         # 1. Deterministic Multi-Dimensional Verification
-        empty_check = AnswerVerifier._check_empty_result(rows, row_count, clean_answer)
+        empty_check = AnswerVerifier._check_empty_result(rows, row_count, clean_answer, user_query)
         evidence_list = AnswerVerifier._extract_evidence(rows, columns, user_query)
 
         # Handle Empty Result Case
@@ -43,11 +43,12 @@ class AnswerVerifier:
             is_valid_empty, empty_score, empty_reason = empty_check
             exec_time = round((time.perf_counter() - start_time) * 1000, 2)
             status = "VERIFIED" if is_valid_empty else "UNVERIFIED"
+            final_empty_score = 96 if is_valid_empty else 15
             risk_score = 0 if is_valid_empty else 95
-            risk_level = "LOW" if is_valid_empty else "CRITICAL"
+            risk_level = "MINIMAL" if is_valid_empty else "CRITICAL"
             return {
                 "grounded": is_valid_empty,
-                "reliability_score": empty_score,
+                "reliability_score": final_empty_score,
                 "hallucination_risk_pct": risk_score,
                 "hallucination_risk_level": risk_level,
                 "status": status,
@@ -63,10 +64,10 @@ class AnswerVerifier:
                     }
                 ],
                 "checks": {
-                    "empty_result_check": {"passed": is_valid_empty, "score": empty_score},
-                    "numeric_consistency": {"passed": is_valid_empty, "score": empty_score},
-                    "entity_consistency": {"passed": is_valid_empty, "score": empty_score},
-                    "claim_grounding": {"passed": is_valid_empty, "score": empty_score},
+                    "empty_result_check": {"passed": is_valid_empty, "score": final_empty_score},
+                    "numeric_consistency": {"passed": is_valid_empty, "score": final_empty_score},
+                    "entity_consistency": {"passed": is_valid_empty, "score": final_empty_score},
+                    "claim_grounding": {"passed": is_valid_empty, "score": final_empty_score},
                     "layer_used": "deterministic_empty_guard"
                 }
             }
@@ -75,25 +76,29 @@ class AnswerVerifier:
         numeric_res = AnswerVerifier._check_numeric_consistency(rows, columns, clean_answer, user_query)
 
         # 3. Check Entity & Name Consistency
-        entity_res = AnswerVerifier._check_entity_consistency(rows, columns, clean_answer)
+        entity_res = AnswerVerifier._check_entity_consistency(rows, columns, clean_answer, user_query)
 
         # 4. Check Unsupported Claims & Extraneous Superlatives
         claim_res = AnswerVerifier._check_unsupported_claims(user_query, rows, columns, clean_answer)
 
         # 5. Check Aggregate Match
-        aggregate_res = AnswerVerifier._check_aggregate_consistency(rows, columns, clean_answer, sql_query)
+        aggregate_res = AnswerVerifier._check_aggregate_consistency(rows, columns, clean_answer, sql_query, user_query)
+
+        # 5b. Check Query Intent vs. Answer Alignment
+        alignment_res = AnswerVerifier._check_intent_attribute_alignment(user_query, columns, rows, clean_answer)
 
         # 6. Compute Deterministic Reliability Score & Hallucination Probability
         score, status, reason, is_grounded = AnswerVerifier._compute_score(
             numeric_res=numeric_res,
             entity_res=entity_res,
             claim_res=claim_res,
-            aggregate_res=aggregate_res
+            aggregate_res=aggregate_res,
+            alignment_res=alignment_res
         )
 
         claims_breakdown = AnswerVerifier._generate_claims_breakdown(
             clean_answer, numeric_res, entity_res, claim_res, aggregate_res, row_count,
-            rows=rows, columns=columns
+            alignment_res=alignment_res, rows=rows, columns=columns
         )
 
         # If a sentence cannot be tied to evidence at claim level, do not label
@@ -126,6 +131,7 @@ class AnswerVerifier:
             "entity_consistency": entity_res,
             "claim_grounding": claim_res,
             "aggregate_consistency": aggregate_res,
+            "intent_alignment": alignment_res,
             "layer_used": "deterministic_fast_path"
         }
 
@@ -189,11 +195,21 @@ class AnswerVerifier:
         claim_res: Dict[str, Any],
         aggregate_res: Dict[str, Any],
         row_count: int = 0,
+        alignment_res: Optional[Dict[str, Any]] = None,
         rows: Optional[List[Dict[str, Any]]] = None,
         columns: Optional[List[str]] = None
     ) -> List[Dict[str, Any]]:
-        """Generates token-level claim classification for UI visualization."""
+        """Generates sentence-level claim classification for UI visualization."""
         claims = []
+        if alignment_res and not alignment_res.get("passed", True):
+            missing_attr = alignment_res.get("missing_attribute", "attribute")
+            claims.append({
+                "claim": f"Requested attribute '{missing_attr}'",
+                "category": "Query-Answer Alignment",
+                "status": "HALLUCINATED",
+                "flag": alignment_res.get("details", f"Attribute '{missing_attr}' was not found in database columns"),
+                "confidence": 20
+            })
         # Remove list ordinals before splitting so "1. Arun" does not become a
         # standalone numeric claim; preserve decimal values such as 9.85.
         answer_for_claims = re.sub(r'(?m)^\s*\d+[.)]\s*', '', answer)
@@ -217,6 +233,10 @@ class AnswerVerifier:
         for s in sentences:
             clean_sentence = re.sub(r'[*_]', '', s)
             s_low = clean_sentence.lower()
+
+            # Skip pure lead-in header lines (e.g. "Here are the top products:")
+            if clean_sentence.strip().endswith(":") and not AnswerVerifier._extract_numbers(clean_sentence):
+                continue
 
             # 1. Type 1: Check for row count claims (e.g. "Found 7 records", "7 matching records")
             rc_match = re.search(r'\b(?:found|returned|retrieved|showing|total\s+of)?\s*(\d+)\s*(?:matching\s+|total\s+)?(?:records?|rows?|students?|results?|items?|tutors?|faculty|doctors?|orders?|customers?|products?|entries|courses?|departments?)\b', s_low)
@@ -320,7 +340,7 @@ class AnswerVerifier:
         clean_sentence = re.sub(r'[*_]', '', sentence)
         entity_columns = [
             c for c in columns
-            if any(k in c.lower() for k in ("name", "student", "doctor", "product", "customer", "tutor", "department", "dept"))
+            if any(k in c.lower() for k in ("name", "student", "doctor", "product", "customer", "tutor", "faculty", "section", "department", "dept"))
         ]
         if not entity_columns:
             return {"passed": False, "details": "No recognised entity column is available for claim attribution."}
@@ -329,12 +349,18 @@ class AnswerVerifier:
         for row_index, row in enumerate(rows):
             for column in entity_columns:
                 value = row.get(column)
-                if isinstance(value, str) and len(value.strip()) > 1:
-                    entities.append((value.strip(), row_index))
+                if isinstance(value, str) and value.strip():
+                    val_clean = value.strip()
+                    if len(val_clean) > 1:
+                        entities.append((val_clean, row_index))
+                    elif column.lower() in {"section", "grade", "class_code"}:
+                        entities.append((f"{column.replace('_', ' ')} {val_clean}", row_index))
 
-        # Ignore a leading ordered-list index (e.g. '1. Arun (9.85)') before
-        # locating both entities and numeric mentions so their offsets align.
+        # Ignore a leading ordered-list index (e.g. '1. Arun (9.85)') and
+        # remove commas inside formatted numbers (e.g. '2,49,900' -> '249900')
+        # before locating both entities and numeric mentions so their offsets align.
         numeric_sentence = re.sub(r'^\s*\d+[.)]\s*', '', clean_sentence)
+        numeric_sentence = re.sub(r'(?<=\d),(?=\d)', '', numeric_sentence)
         entity_hits = []
         for entity, row_index in entities:
             for match in re.finditer(re.escape(entity), numeric_sentence, flags=re.IGNORECASE):
@@ -344,7 +370,7 @@ class AnswerVerifier:
             return {"passed": False, "details": "No database entity could be linked to this claim."}
 
         entity_hits.sort(key=lambda item: item[0])
-        numeric_pattern = r'(?<![A-Za-z_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?'
+        numeric_pattern = r'(?<![A-Za-z0-9_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?(?![A-Za-z0-9_])'
         number_hits = [
             (m.start(), m.end(), float(m.group(0).rstrip("%")))
             for m in re.finditer(numeric_pattern, numeric_sentence)
@@ -388,6 +414,15 @@ class AnswerVerifier:
                         }
                     continue
                 clause_rows = {row_index for _, row_index in clause_entities}
+                if len(clause_rows) > 1:
+                    # Multiple entities mentioned (e.g. customer name + shared branch name):
+                    # intersect the candidate row sets per distinct entity string.
+                    rows_by_ent: Dict[str, set] = {}
+                    for ent, ridx in clause_entities:
+                        rows_by_ent.setdefault(ent.lower(), set()).add(ridx)
+                    common_rows = set.intersection(*rows_by_ent.values()) if rows_by_ent else set()
+                    if len(common_rows) == 1:
+                        clause_rows = common_rows
                 if len(clause_rows) != 1:
                     return {
                         "passed": False,
@@ -442,27 +477,42 @@ class AnswerVerifier:
         }
 
     @staticmethod
-    def _check_empty_result(rows: List[Dict[str, Any]], row_count: int, answer: str) -> Tuple[bool, int, str]:
+    def _check_empty_result(rows: List[Dict[str, Any]], row_count: int, answer: str, user_query: str = "") -> Tuple[bool, int, str]:
         """Validates that empty database results are accurately reported without hallucinations."""
         if row_count > 0 and len(rows) > 0:
             return True, 100, "Non-empty result set."
 
         ans_low = answer.lower()
-        empty_keywords = ["no match", "no record", "not found", "0 match", "0 record", "empty", "no student", "none found", "no data"]
+        empty_keywords = ["no match", "no record", "not found", "0 match", "0 record", "empty", "no student", "none found", "no data", "0 rows", "zero record"]
         has_empty_indicator = any(k in ans_low for k in empty_keywords)
 
-        # Check if answer hallucinates specific positive entities or numbers
-        numbers = AnswerVerifier._extract_numbers(answer)
-        if has_empty_indicator and len(numbers) <= 1:
+        # Allow query-derived numbers (e.g. "above 100") and 0
+        query_nums = set(AnswerVerifier._extract_numbers(user_query))
+        query_nums.add(0.0)
+        query_nums.add(0)
+
+        ans_nums = AnswerVerifier._extract_numbers(answer)
+        unallowable_nums = [n for n in ans_nums if not any(abs(n - qn) < 0.01 for qn in query_nums)]
+
+        # Check if answer asserts positive records found
+        has_positive_claim = bool(re.search(r'\b(?:found|retrieved|returned|showing|achieved)\s+[1-9]\d*\b', ans_low))
+
+        if has_empty_indicator and not has_positive_claim and len(unallowable_nums) == 0:
             return True, 100, "Accurately reports that no matching records were found in the database."
         else:
-            return False, 10, "Hallucination Detected: Database returned 0 records, but the answer claimed results were found."
+            return False, 15, "Hallucination Detected: Database returned 0 records, but the answer claimed results were found."
 
     @staticmethod
     def _extract_numbers(text: str) -> List[float]:
         """Extracts numerical digits, percentages, floats, and currencies from text."""
+        if not text:
+            return []
         # Strip markdown bolding / formatting
-        clean = re.sub(r'[*_`#]', '', text)
+        clean = re.sub(r'[*_`#]', '', str(text))
+        # Strip currency symbols and abbreviations before numbers: ₹, Rs., Rs, INR, $, €, £
+        clean = re.sub(r'(?:₹|rs\.?|inr|\$|€|£)\s*', '', clean, flags=re.IGNORECASE)
+        # Strip commas in formatted numbers like 2,49,900 or 1,000.50
+        clean = re.sub(r'(?<=\d),(?=\d)', '', clean)
         # Find floats, ints, percentages
         pattern = r'\b(?<![a-zA-Z_])[-+]?(?:\d+(?:\.\d+)?|\.\d+)%?\b'
         matches = re.findall(pattern, clean)
@@ -567,18 +617,15 @@ class AnswerVerifier:
     def _check_entity_consistency(
         rows: List[Dict[str, Any]],
         columns: List[str],
-        answer: str
+        answer: str,
+        user_query: str = ""
     ) -> Dict[str, Any]:
         """
         Verifies that specific entities (names, departments, products, section codes) mentioned in the answer
-        are present in the returned dataset.
-        Carefully excludes:
-          - Pure numbers, percentages, and currencies
-          - Numeric row count phrases (e.g., '7 records', '5 rows', '10 students', '3 results')
-          - Schema, table, and column keywords
-          - Markdown bullet points and structural labels
+        are present in the returned dataset or query context.
+        Checks markdown bolding, quotes, and proper nouns / honorific names.
         """
-        # Collect all string entities from the returned DB rows (include 1-char strings like section 'A', 'B')
+        # Collect all string entities from returned DB rows
         db_entities = set()
         for r in rows:
             for c, v in r.items():
@@ -586,7 +633,6 @@ class AnswerVerifier:
                     val_str = str(v).strip().lower()
                     if val_str:
                         db_entities.add(val_str)
-                        # Also add normalized version without honorifics/prefixes
                         clean_norm = re.sub(r'^(?:mr\.|mrs\.|ms\.|dr\.|prof\.)\s*', '', val_str)
                         if clean_norm:
                             db_entities.add(clean_norm)
@@ -594,64 +640,88 @@ class AnswerVerifier:
         if not db_entities:
             return {"passed": True, "score": 100, "unmatched_entities": [], "details": "No specific entities extracted."}
 
-        # Check for candidates in markdown bold e.g. **Arun**, **Divya**, **Section A**, or **Mrs. Raashma**
-        bold_entities = re.findall(r'\*\*([^*]+)\*\*', answer)
-        unmatched = []
-        
-        # Build set of column names and structural keywords to exclude
-        col_keywords = {
-            "details", "result", "record", "records", "name", "attendance", "cgpa", "total",
-            "count", "average", "tutor", "section", "student strength", "aia faculty",
-            "designation", "dept name", "department", "salary", "experience", "experience years",
-            "course", "email", "phone", "city", "marks", "grade", "attended classes",
-            "total classes", "semester", "price", "stock", "rating", "category", "membership tier",
-            "total spent", "order date", "status", "payment status", "bill date", "amount",
-            "consultation fee", "specialization", "age", "gender", "blood group", "contact",
-            "summary", "overview", "breakdown", "tutor name", "student name", "matching records",
-            "matching record", "database", "grid", "table", "interactive table", "structured records",
-            "view full", "records matching", "matching your query"
+        # Candidate entities from:
+        # 1. Markdown bold e.g. **Arun**, **Divya**, **Section A**
+        candidates = set(re.findall(r'\*\*([^*]+)\*\*', answer))
+        # 2. Quoted entities
+        candidates.update(re.findall(r'["\']([^"\']{2,40})["\']', answer))
+        # 3. Capitalized Proper Names with or without honorifics
+        # e.g. "Dr. Gregory House", "Dr. Strange", "Kevin", "Sarah", "Arun"
+        raw_names = re.findall(r'\b(?:(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.)\s+)?[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b', answer)
+        for rn in raw_names:
+            candidates.add(rn)
+
+        # Common words to exclude from entity candidate evaluation
+        stop_words = {
+            "the", "there", "this", "these", "those", "here", "found", "no", "not", "all",
+            "details", "result", "records", "record", "table", "grid", "database", "overview",
+            "summary", "complete", "view", "based", "according", "section", "total", "average",
+            "count", "sum", "min", "max", "highest", "lowest", "top", "bottom", "status",
+            "warning", "error", "flag", "passed", "verified", "yes", "student", "faculty",
+            "doctor", "patient", "order", "product", "customer", "course", "department",
+            "classes", "attended", "classes", "attended classes", "total classes",
+            "attendance", "percentage", "cgpa", "gpa", "salary", "experience", "fee",
+            "breakdown", "across", "matching", "returned", "structured", "interactive",
+            "below", "displayed", "showing", "show", "list", "listing", "tier", "membership",
+            "payment", "blood", "bill", "billing", "group", "category", "items", "rows",
+            "columns", "column", "row", "unknown", "entries", "amount", "name"
         }
+
+        col_keywords = set(stop_words)
         for c in columns:
             col_keywords.add(c.lower())
             col_keywords.add(c.replace("_", " ").lower())
             col_keywords.add(c.replace("_", "").lower())
+            for part in c.lower().split("_"):
+                if part:
+                    col_keywords.add(part)
 
-        # Regex for row count expressions: e.g. "7 records", "7 matching records", "5 rows", "10 students"
+        # Regex for row count expressions: e.g. "7 records", "5 rows", "10 students"
         row_count_regex = re.compile(
             r'^\s*\d+\s*(?:matching\s+|total\s+)?(?:records?|rows?|students?|results?|items?|tutors?|faculty|doctors?|orders?|customers?|products?|entries|courses?|departments?|data\s+points?)?\s*$',
             re.IGNORECASE
         )
 
-        for ent in bold_entities:
+        query_low = (user_query or "").lower()
+        unmatched = []
+
+        for ent in candidates:
             ent_clean = ent.strip().lower()
-            if not ent_clean:
+            if not ent_clean or len(ent_clean) < 2:
                 continue
 
-            # 1. Ignore if pure number or percentage
-            if re.match(r'^\s*[-+]?\d+(?:\.\d+)?%?\s*$', ent_clean):
+            # 1. Ignore if pure number, percentage, or currency-formatted amount
+            clean_curr = re.sub(r'^(?:₹|rs\.?|inr|\$|€|£)\s*', '', ent_clean.strip(), flags=re.IGNORECASE).replace(',', '')
+            if re.match(r'^\s*[-+]?\d+(?:\.\d+)?%?\s*$', clean_curr):
                 continue
 
-            # 2. Ignore if row count / quantifier expression (e.g., "7 records", "5 rows", "10 students")
+            # 2. Ignore if row count quantifier
             if row_count_regex.match(ent_clean):
                 continue
 
-            # 3. Ignore structural header labels and column names
+            # 3. Ignore common words and structural column names
             if ent_clean in col_keywords:
                 continue
 
-            # 4. Normalize candidate string by removing honorifics
-            ent_normalized = re.sub(r'^(?:mr\.|mrs\.|ms\.|dr\.|prof\.)\s*', '', ent_clean)
+            # 4. Ignore query context terms (e.g. "Cardiology" if user asked about Cardiology)
+            if ent_clean in query_low:
+                continue
 
-            # 5. Check if ent_clean matches or is substring of any DB entity (or vice versa)
+            # 5. Normalize candidate string by removing honorifics
+            ent_normalized = re.sub(r'^(?:mr\.|mrs\.|ms\.|dr\.|prof\.)\s*', '', ent_clean)
+            if ent_normalized in col_keywords:
+                continue
+
+            # 6. Check if ent_clean matches any DB entity
             matched = False
             for db_ent in db_entities:
                 if ent_clean == db_ent or ent_normalized == db_ent or ent_clean in db_ent or db_ent in ent_clean:
                     matched = True
                     break
-                # Check word overlap (e.g. "Mrs. Raashma" vs "Raashma")
-                ent_words = set(ent_clean.split())
-                db_words = set(db_ent.split())
-                if ent_words & db_words:
+                # Check word overlap (e.g. "Dr. Robert Chen" vs "Robert Chen" or "Chen")
+                ent_words = {w for w in ent_normalized.split() if len(w) >= 3}
+                db_words = {w for w in db_ent.split() if len(w) >= 3}
+                if ent_words and db_words and (ent_words & db_words):
                     matched = True
                     break
 
@@ -661,7 +731,7 @@ class AnswerVerifier:
         if not unmatched:
             return {"passed": True, "score": 100, "unmatched_entities": [], "details": "Entities in answer match database records."}
         else:
-            score = max(30, 100 - (len(unmatched) * 30))
+            score = max(20, 100 - (len(unmatched) * 35))
             return {
                 "passed": False,
                 "score": score,
@@ -727,7 +797,8 @@ class AnswerVerifier:
         rows: List[Dict[str, Any]],
         columns: List[str],
         answer: str,
-        sql_query: str
+        sql_query: str,
+        user_query: str = ""
     ) -> Dict[str, Any]:
         """
         Verifies aggregate queries (COUNT, SUM, AVG, MIN, MAX) match the answer.
@@ -736,8 +807,20 @@ class AnswerVerifier:
         if not rows:
             return {"passed": True, "score": 100, "details": "Aggregate check passed."}
 
+        # Guard: Simple lookup questions (e.g. asking for a tutor's name, doctor's name, student name)
+        # do not use aggregates and should never flag an aggregate mismatch.
+        q_low = (user_query or "").lower().strip()
+        agg_intent_keywords = [
+            "how many", "count", "total", "average", "avg", "sum",
+            "highest", "lowest", "maximum", "max", "minimum", "min",
+            "most", "least", "overall", "aggregate"
+        ]
+        has_agg_intent = any(k in q_low for k in agg_intent_keywords)
+        if q_low and not has_agg_intent:
+            return {"passed": True, "score": 100, "details": "Not an aggregate query."}
+
         sql_upper = (sql_query or "").upper()
-        has_sql_agg = any(agg in sql_upper for agg in ["COUNT(", "SUM(", "AVG(", "MIN(", "MAX(", "COUNT (", "SUM (", "AVG (", "COUNT(*)", "COUNT(1)"])
+        has_sql_agg = bool(re.search(r'\b(COUNT|SUM|AVG|MIN|MAX)\s*\(', sql_upper))
         
         # Explicit aggregate column aliases (e.g. student_count, total_students)
         agg_col_aliases = {"count", "student_count", "total_students", "total_orders", "total_revenue", "average_cgpa", "avg_cgpa"}
@@ -764,18 +847,88 @@ class AnswerVerifier:
         # 2. Check aggregate column in row results (e.g. student_count, total_students, avg_cgpa)
         if len(rows) == 1:
             row = rows[0]
+            relevant_cols = []
             for col, val in row.items():
                 c_low = col.lower()
                 if (c_low in agg_col_aliases or c_low.startswith("avg_") or c_low.startswith("sum_") or c_low.startswith("count_")) and isinstance(val, (int, float)):
-                    val_float = float(val)
-                    if ans_numbers and not any(abs(val_float - n) < 0.01 for n in ans_numbers):
+                    col_terms = [t for t in re.split(r'[_]+', c_low) if t not in ["avg", "sum", "count", "pct", "total", "percentage"]]
+                    if not col_terms or any(t in q_low for t in col_terms):
+                        relevant_cols.append((col, float(val)))
+
+            if relevant_cols and ans_numbers:
+                for col, val_float in relevant_cols:
+                    if not any(abs(val_float - n) < 0.01 for n in ans_numbers):
                         return {
                             "passed": False,
                             "score": 40,
-                            "details": f"Aggregate value mismatch: database returned {val} ({col}), but answer asserts a different value."
+                            "details": f"Aggregate value mismatch: database returned {val_float} ({col}), but answer asserts a different value."
                         }
 
         return {"passed": True, "score": 100, "details": "Aggregate check passed."}
+
+    @staticmethod
+    def _check_intent_attribute_alignment(
+        user_query: str,
+        columns: List[str],
+        rows: List[Dict[str, Any]],
+        answer: str
+    ) -> Dict[str, Any]:
+        """
+        Query Intent vs. Answer Alignment Check:
+        Verifies that specific attributes/fields requested in the user query (e.g. 'os faculty', 'email', 'salary', 'attendance')
+        are represented in the retrieved database columns and actually addressed in the answer.
+        If the user explicitly asks for an attribute that is missing from both the returned columns and the answer,
+        flags a Query-Answer Mismatch.
+        """
+        q_low = (user_query or "").lower().strip()
+        ans_low = (answer or "").lower().strip()
+
+        col_tokens = set()
+        for c in columns:
+            col_tokens.add(c.lower())
+            col_tokens.add(c.lower().replace("_", " "))
+            col_tokens.update(c.lower().split("_"))
+
+        # 1. Subject + faculty/teacher/staff pattern (e.g. "os faculty", "dbms faculty", "maths teacher")
+        subject_faculty_match = re.search(r'\b([a-zA-Z0-9_\-\+]+)\s+(faculty|teacher|professor|staff|instructor)\b', q_low)
+        if subject_faculty_match:
+            subject = subject_faculty_match.group(1).strip()
+            role = subject_faculty_match.group(2).strip()
+            full_attr = f"{subject} {role}"
+            if subject not in ["the", "a", "an", "all", "each", "every", "aia", "class", "section"]:
+                # Check if subject is represented in columns or answer
+                if subject not in col_tokens and subject not in ans_low:
+                    return {
+                        "passed": False,
+                        "score": 35,
+                        "missing_attribute": full_attr,
+                        "details": f"Query-Answer Mismatch: The requested attribute ('{full_attr}') was not found in the retrieved database columns."
+                    }
+
+        # 2. General requested attribute pattern: "who is the X of Y" or "what is the X of Y"
+        attr_match = re.search(r'\b(?:what is the|who is the|show the|give me the|find the)\s+([a-zA-Z0-9_\s]{2,25}?)\s+(?:of|for|in)\b', q_low)
+        if attr_match:
+            candidate_attr = attr_match.group(1).strip()
+            clean_attr = re.sub(r'^(?:the|a|an)\s+', '', candidate_attr).strip()
+            ignored_attrs = {
+                "name", "details", "info", "record", "records", "result", "results",
+                "table", "data", "status", "list", "overview", "count", "number",
+                "highest", "lowest", "top", "best"
+            }
+            if clean_attr and clean_attr not in ignored_attrs:
+                attr_words = [w for w in clean_attr.split() if w not in ["the", "a", "an", "of", "and", "in", "for", "with"]]
+                has_col_match = any(w in col_tokens for w in attr_words) or clean_attr in col_tokens
+                has_ans_match = any(w in ans_low for w in attr_words) or clean_attr in ans_low
+
+                if not has_col_match and not has_ans_match:
+                    return {
+                        "passed": False,
+                        "score": 35,
+                        "missing_attribute": clean_attr,
+                        "details": f"Query-Answer Mismatch: The requested attribute ('{clean_attr}') was not found in the retrieved database columns."
+                    }
+
+        return {"passed": True, "score": 100, "missing_attribute": None, "details": "Query intent aligns with retrieved database attributes."}
 
     @staticmethod
     def _extract_evidence(rows: List[Dict[str, Any]], columns: List[str], user_query: str) -> List[str]:
@@ -786,6 +939,18 @@ class AnswerVerifier:
             return ["No records returned from database."]
 
         evidence = []
+
+        # Dedicated handler for sections table rows to show all 10 columns clearly in Evidence
+        if "section" in columns and any("faculty" in c for c in columns):
+            sec_col = "section"
+            other_cols = [c for c in columns if c != sec_col]
+            for r in rows[:7]:
+                pairs = [f"{c.replace('_', ' ').title()}: {r.get(c)}" for c in other_cols if r.get(c) is not None]
+                evidence.append(f"Section {r.get(sec_col)} — {', '.join(pairs)}")
+            if len(rows) > 7:
+                evidence.append(f"...and {len(rows) - 7} additional row(s)")
+            return evidence
+
         name_col = next((c for c in columns if "name" in c.lower()), None)
         metric_cols = [c for c in columns if c != name_col and not c.endswith("_id") and c != "id"]
 
@@ -812,9 +977,17 @@ class AnswerVerifier:
         numeric_res: Dict[str, Any],
         entity_res: Dict[str, Any],
         claim_res: Dict[str, Any],
-        aggregate_res: Dict[str, Any]
+        aggregate_res: Dict[str, Any],
+        alignment_res: Optional[Dict[str, Any]] = None
     ) -> Tuple[int, str, str, bool]:
-        """Computes weighted reliability score and assigns verification status."""
+        """
+        Computes deterministic, multi-factor reliability score based on evidence grounding:
+        1. Numeric Consistency (weight: 25%)
+        2. Entity Grounding (weight: 25%)
+        3. Claim Grounding & Superlative Adherence (weight: 20%)
+        4. Aggregate Consistency (weight: 15%)
+        5. Query Intent Alignment (weight: 15%)
+        """
         reasons = []
         is_grounded = True
         
@@ -822,6 +995,7 @@ class AnswerVerifier:
         has_ent_err = not entity_res.get("passed", True)
         has_claim_err = not claim_res.get("passed", True)
         has_agg_err = not aggregate_res.get("passed", True)
+        has_align_err = bool(alignment_res and not alignment_res.get("passed", True))
 
         if has_num_err:
             reasons.append(numeric_res.get("details"))
@@ -835,20 +1009,48 @@ class AnswerVerifier:
         if has_agg_err:
             reasons.append(aggregate_res.get("details"))
             is_grounded = False
+        if has_align_err:
+            reasons.append(alignment_res.get("details"))
+            is_grounded = False
+
+        num_score = numeric_res.get("score", 100)
+        ent_score = entity_res.get("score", 100)
+        claim_score = claim_res.get("score", 100)
+        agg_score = aggregate_res.get("score", 100)
+        align_score = alignment_res.get("score", 100) if alignment_res else 100
+
+        # Base weighted calculation
+        raw_weighted = int(round(
+            0.25 * num_score +
+            0.25 * ent_score +
+            0.20 * claim_score +
+            0.15 * agg_score +
+            0.15 * align_score
+        ))
 
         if is_grounded:
             reason = "Answer is fully supported by the database results."
-            final_score = 96
+            final_score = max(90, min(100, raw_weighted))
         else:
             reason = " ".join(reasons)
-            # If critical hallucination occurred, score is strictly below 40 (UNVERIFIED) or 50 (NEEDS REVIEW)
-            error_count = sum([has_num_err, has_ent_err, has_claim_err, has_agg_err])
-            if has_num_err or has_ent_err or has_claim_err:
-                final_score = max(15, 38 - (error_count - 1) * 10)
+            # Deterministic gating based on failure severity:
+            if has_num_err or has_ent_err:
+                final_score = min(35, raw_weighted)
+            elif has_agg_err:
+                final_score = min(35, raw_weighted)
+            elif has_align_err:
+                # Query-Answer Mismatch: Drop below 50 to NEEDS REVIEW / UNVERIFIED
+                final_score = min(35, raw_weighted)
+            elif has_claim_err:
+                final_score = min(48, raw_weighted)
             else:
-                final_score = 45
+                final_score = min(35, raw_weighted)
 
         status = AnswerVerifier._score_to_status(final_score)
+        if has_num_err or has_ent_err or has_align_err:
+            final_score = min(final_score, 35)
+            status = "UNVERIFIED"
+
         return final_score, status, reason, is_grounded
 
     @staticmethod

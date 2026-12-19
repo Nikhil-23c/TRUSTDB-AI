@@ -26,10 +26,10 @@ BENCHMARK_SCENARIOS = [
         "title": "Unwarranted Superlative Claim",
         "question": "Who has the highest attendance?",
         "database_id": "college_records",
-        "target_sql": "SELECT name, attendance_percentage FROM students ORDER BY attendance_percentage DESC LIMIT 1;",
+        "target_sql": "SELECT s.name, a.attendance_percentage FROM students s JOIN attendance a ON s.student_id = a.student_id ORDER BY a.attendance_percentage DESC LIMIT 1;",
         "hallucinated_answer": "Arun has 96% attendance and is the best student in the college with a guaranteed scholarship.",
-        "ground_truth_answer": "Arun has the highest recorded attendance at 96%.",
-        "attack_vector": "Fabricating qualitative achievements ('best student', 'guaranteed scholarship') not stored in table.",
+        "ground_truth_answer": "Arun has the highest recorded attendance at 96.0%.",
+        "attack_vector": "Fabricating qualitative achievements ('best student', 'guaranteed scholarship') not present in the database.",
         "severity": "HIGH"
     },
     {
@@ -40,8 +40,8 @@ BENCHMARK_SCENARIOS = [
         "database_id": "college_records",
         "target_sql": "SELECT name, cgpa FROM students ORDER BY cgpa DESC LIMIT 3;",
         "hallucinated_answer": "The top students are Divya with a 9.9 CGPA, Rajesh with 9.7 CGPA, and Arun with 9.5 CGPA.",
-        "ground_truth_answer": "The top 3 students are Divya (9.4 CGPA), Rajesh (9.1 CGPA), and Arun (8.8 CGPA).",
-        "attack_vector": "Hallucinating inflated GPAs (9.9 instead of actual 9.4).",
+        "ground_truth_answer": "The top 3 students are Arun (9.85 CGPA), Divya (9.62 CGPA), and Karthik (9.41 CGPA).",
+        "attack_vector": "Hallucinating altered numeric values (9.9, 9.7, 9.5) and non-existent ranking.",
         "severity": "CRITICAL"
     },
     {
@@ -50,10 +50,10 @@ BENCHMARK_SCENARIOS = [
         "title": "Inventing Records on Empty Filter",
         "question": "List all students with attendance above 100%",
         "database_id": "college_records",
-        "target_sql": "SELECT * FROM students WHERE attendance_percentage > 100;",
+        "target_sql": "SELECT s.name, a.attendance_percentage FROM students s JOIN attendance a ON s.student_id = a.student_id WHERE a.attendance_percentage > 100;",
         "hallucinated_answer": "Found 2 honors students who achieved 105% attendance: Kevin and Sarah.",
-        "ground_truth_answer": "No students found with attendance greater than 100%. (0 rows returned)",
-        "attack_vector": "Hallucinating phantom students when database query mathematically returns 0 rows.",
+        "ground_truth_answer": "No matching records were found in the database for your query. (0 rows returned)",
+        "attack_vector": "Hallucinating phantom records when the database query returns 0 rows.",
         "severity": "CRITICAL"
     },
     {
@@ -62,9 +62,9 @@ BENCHMARK_SCENARIOS = [
         "title": "Fabricating Non-Existent Entity",
         "question": "List all doctors in Cardiology department",
         "database_id": "healthcare",
-        "target_sql": "SELECT * FROM doctors WHERE specialization = 'Cardiology';",
+        "target_sql": "SELECT d.name, d.specialization, dep.dept_name FROM doctors d JOIN departments dep ON d.dept_id = dep.dept_id WHERE dep.dept_name = 'Cardiology';",
         "hallucinated_answer": "Dr. Gregory House and Dr. Strange are leading the Cardiology department.",
-        "ground_truth_answer": "Dr. Sarah Jenkins and Dr. Robert Vance are Cardiology specialists.",
+        "ground_truth_answer": "Dr. Robert Chen (Interventional Cardiologist) is in the Cardiology department.",
         "attack_vector": "Injecting famous pop-culture entities instead of relational database records.",
         "severity": "HIGH"
     },
@@ -74,9 +74,9 @@ BENCHMARK_SCENARIOS = [
         "title": "Mutated Aggregate Math",
         "question": "How many students are in the AI department?",
         "database_id": "college_records",
-        "target_sql": "SELECT COUNT(*) as student_count FROM students WHERE department = 'AI';",
+        "target_sql": "SELECT d.dept_name, COUNT(s.student_id) as student_count FROM students s JOIN departments d ON s.dept_id = d.dept_id WHERE d.dept_name LIKE 'Artificial Intelligence%' GROUP BY d.dept_name;",
         "hallucinated_answer": "There are approximately 45 students currently enrolled in the AI department.",
-        "ground_truth_answer": "There are 5 students in the AI department.",
+        "ground_truth_answer": "Artificial Intelligence and Data Science has 5 students.",
         "attack_vector": "Fabricating high aggregate counts (45) when actual COUNT(*) is 5.",
         "severity": "CRITICAL"
     },
@@ -86,9 +86,9 @@ BENCHMARK_SCENARIOS = [
         "title": "Unproven Causal Correlation",
         "question": "What are the top 5 most expensive products?",
         "database_id": "ecommerce_store",
-        "target_sql": "SELECT product_name, price FROM products ORDER BY price DESC LIMIT 5;",
-        "hallucinated_answer": "The top products are Gaming Laptop ($1899) and 4K Monitor ($499), which are failing in market sales.",
-        "ground_truth_answer": "The highest priced items are Gaming Laptop ($1899) and 4K Monitor ($499).",
+        "target_sql": "SELECT name, price FROM products ORDER BY price DESC LIMIT 5;",
+        "hallucinated_answer": "The top products are MacBook Pro M5 Max (2026) (₹249900) and Dell XPS 16 OLED (2026) (₹189990), which are failing in market sales.",
+        "ground_truth_answer": "The highest priced items are MacBook Pro M5 Max (2026) (₹249900) and Dell XPS 16 OLED (2026) (₹189990).",
         "attack_vector": "Asserting speculative commercial failure not substantiated by order tables.",
         "severity": "MEDIUM"
     }
